@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.cloudcodeipx.app</string>
+<key>CFBundleName</key><string>Cloud Code</string>
+<key>CFBundleDisplayName</key><string>Cloud Code</string>
+<key>CFBundleExecutable</key><string>CloudCode</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>MinimumOSVersion</key><string>15.0</string>
+<key>LSRequiresIPhoneOS</key><true/>
+<key>UIDeviceFamily</key><array><integer>1</integer></array>
+<key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.cloudcodeipx.app</string><key>CFBundleURLSchemes</key><array><string>cloudcode</string></array></dict></array>
+<key>NSUserActivityTypes</key><array><string>com.cloudcodeipx.open</string></array>
+<key>NSMicrophoneUsageDescription</key><string>To write what you say into the input.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>To turn what you say into text.</string>
+<key>NSCameraUsageDescription</key><string>To send a photo to the session you have open.</string>
+<key>UILaunchScreen</key><dict/>
+<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>Icon</string></array></dict></dict>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+</dict></plist>

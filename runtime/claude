@@ -1,0 +1,11 @@
+#!/var/jb/bin/sh
+# Starts Claude Code (the JavaScript version) with this Node build. Every option here is needed; see docs/PROBLEMS.md.
+D="$(cd "$(/var/jb/usr/bin/dirname "$0")" && pwd)"
+export SHELL=/var/jb/usr/bin/bash DISABLE_AUTOUPDATER=1 USE_BUILTIN_RIPGREP=0   # use the installed rg
+export LC_CTYPE=UTF-8 GOROOT=/var/jb/usr/lib/go GOFLAGS=-ldflags=-r=/var/jb/usr/lib   # tmux and go need these
+export TMUX_TMPDIR=/tmp   # its default path is too long here
+export PATH="$D/tools:$D:/var/jb/usr/local/bin:/var/jb/usr/bin:/var/jb/bin:/var/jb/usr/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
+T="$D/../data/claude-token"   # optional: a token you made yourself with "claude setup-token"
+[ -r "$T" ] && export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$T")"
+exec "$D/node" --predictable --single-threaded --disable-wasm-trap-handler \
+  --icu-data-dir="$D/icu" --require "$D/shell-fix.cjs" --require "$D/limits.cjs" "$D/cc/cli.js" "$@"

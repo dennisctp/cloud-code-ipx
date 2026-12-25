@@ -1,0 +1,3 @@
+#!/var/jb/bin/sh
+# cmake writes "/bin/sh" into its Makefiles, which a rootless jailbreak does not have.
+exec /var/jb/usr/bin/make SHELL=/var/jb/bin/sh "$@"

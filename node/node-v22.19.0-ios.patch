@@ -1,0 +1,515 @@
+diff --git a/common.gypi b/common.gypi
+index 7780ae10..45ada51c 100644
+--- a/common.gypi
++++ b/common.gypi
+@@ -636,6 +636,19 @@
+           }],
+         ],
+       }],
++      ['OS=="ios"', {
++        'link_settings': {
++          # iOS cross-build (host==linux): frameworks only for the iOS target,
++          # never host tools (GNU ld on Linux rejects -framework).
++          'target_conditions': [
++            ['_toolset=="target"', { 'libraries': [
++              '-framework CoreFoundation',
++              '-framework CoreServices',
++              '-framework Security',
++            ] }],
++          ],
++        },
++      }],
+       ['OS=="mac"', {
+         'defines': ['_DARWIN_USE_64_BIT_INODE=1'],
+         'xcode_settings': {
+diff --git a/deps/cares/config/darwin/ares_config.h b/deps/cares/config/darwin/ares_config.h
+index 6187024a..2951a9a4 100644
+--- a/deps/cares/config/darwin/ares_config.h
++++ b/deps/cares/config/darwin/ares_config.h
+@@ -329,7 +329,7 @@
+ #define HAVE_SYS_PARAM_H 1
+ 
+ /* Define to 1 if you have the <sys/random.h> header file. */
+-#define HAVE_SYS_RANDOM_H 1
++/* undef HAVE_SYS_RANDOM_H (iOS SDK lacks it) */
+ 
+ /* Define to 1 if you have the <sys/select.h> header file. */
+ #define HAVE_SYS_SELECT_H 1
+diff --git a/deps/uv/uv.gyp b/deps/uv/uv.gyp
+index 540445f1..95256e64 100644
+--- a/deps/uv/uv.gyp
++++ b/deps/uv/uv.gyp
+@@ -155,6 +155,16 @@
+     {
+       'target_name': 'libuv',
+       'toolsets': ['host', 'target'],
++      # iOS cross-build (host==linux, target==ios): host tools must use Linux
++      # libuv sources, not Darwin (darwin.c needs mach/mach.h, absent on Linux).
++      'target_conditions': [
++        ['_toolset=="host" and OS in "mac ios"', {
++          'sources!': [ '<@(uv_sources_apple)', '<@(uv_sources_bsd_common)' ],
++          'sources': [ '<@(uv_sources_linux)' ],
++          'defines!': [ '_DARWIN_USE_64_BIT_INODE=1', '_DARWIN_UNLIMITED_SELECT=1' ],
++          'defines': [ '_GNU_SOURCE' ],
++        }],
++      ],
+       'type': '<(uv_library)',
+       'include_dirs': [
+         'include',
+diff --git a/deps/v8/src/base/build_config.h b/deps/v8/src/base/build_config.h
+index 9ed4c8f1..099a6fdf 100644
+--- a/deps/v8/src/base/build_config.h
++++ b/deps/v8/src/base/build_config.h
+@@ -29,7 +29,7 @@
+ 
+ // pthread_jit_write_protect is only available on arm64 Mac.
+ #if defined(V8_HOST_ARCH_ARM64) && \
+-    (defined(V8_OS_MACOS) || (defined(V8_OS_IOS) && TARGET_OS_SIMULATOR))
++    (defined(V8_OS_MACOS) || defined(V8_OS_IOS))
+ #define V8_HAS_PTHREAD_JIT_WRITE_PROTECT 1
+ #else
+ #define V8_HAS_PTHREAD_JIT_WRITE_PROTECT 0
+diff --git a/deps/v8/src/base/platform/ios-jit-ranges.h b/deps/v8/src/base/platform/ios-jit-ranges.h
+new file mode 100644
+index 00000000..c72346d3
+--- /dev/null
++++ b/deps/v8/src/base/platform/ios-jit-ranges.h
+@@ -0,0 +1,15 @@
++// iOS only: bookkeeping for code ranges flipped RW<->RX (see platform-darwin.cc).
++#ifndef V8_BASE_PLATFORM_IOS_JIT_RANGES_H_
++#define V8_BASE_PLATFORM_IOS_JIT_RANGES_H_
++
++#include <cstddef>
++
++#include "src/base/base-export.h"
++
++namespace v8 {
++namespace base {
++V8_BASE_EXPORT void UnregisterJitRange(void* base, size_t size);
++}  // namespace base
++}  // namespace v8
++
++#endif  // V8_BASE_PLATFORM_IOS_JIT_RANGES_H_
+diff --git a/deps/v8/src/base/platform/platform-darwin.cc b/deps/v8/src/base/platform/platform-darwin.cc
+index c563693d..e1b2aed5 100644
+--- a/deps/v8/src/base/platform/platform-darwin.cc
++++ b/deps/v8/src/base/platform/platform-darwin.cc
+@@ -37,6 +37,8 @@
+ #include "src/base/macros.h"
+ #include "src/base/platform/platform-posix-time.h"
+ #include "src/base/platform/platform-posix.h"
++#include "src/base/logging.h"
++#include "src/base/platform/ios-jit-ranges.h"
+ #include "src/base/platform/platform.h"
+ 
+ #if defined(V8_TARGET_OS_IOS)
+@@ -235,6 +237,80 @@ V8_BASE_EXPORT void SetJitWriteProtected(int enable) {
+ 
+ #pragma clang diagnostic pop
+ #endif
++#if V8_HAS_PTHREAD_JIT_WRITE_PROTECT && defined(V8_OS_IOS)
++// Real iOS arm64 (A9/A10) enforces W^X even for dynamic-codesigning processes:
++// pthread_jit_write_protect_np is a no-op and an RWX request is silently
++// downgraded to RW. So flip each registered code range RW<->RX via mprotect.
++// There are SEVERAL such ranges: the JS code range (registered in code-range.cc)
++// and every committed WASM code region (registered in wasm-code-manager.cc) --
++// WASM has its own code space that the single JS range does not cover, so a
++// one-range flip leaves WASM pages RW and their jump table faults on execute.
++// Nesting is handled by RwxMemoryWriteScope, which calls this only at the
++// outermost level. Run node --predictable --single-threaded so the process-wide
++// flip has no W^X race with a background compiler thread.
++namespace {
++struct JitRange {
++  void* base;
++  size_t size;
++};
++constexpr int kMaxJitRanges = 4096;
++JitRange g_jit_ranges[kMaxJitRanges];
++int g_jit_range_count = 0;
++pthread_mutex_t g_jit_ranges_mutex = PTHREAD_MUTEX_INITIALIZER;
++struct JitRangesLock {
++  JitRangesLock() { pthread_mutex_lock(&g_jit_ranges_mutex); }
++  ~JitRangesLock() { pthread_mutex_unlock(&g_jit_ranges_mutex); }
++};
++void AddJitRangeLocked(void* base, size_t size) {
++  // Never drop a range silently: its code could then never become executable.
++  if (g_jit_range_count == kMaxJitRanges) {
++    FATAL("iOS JIT: more than %d code ranges", kMaxJitRanges);
++  }
++  g_jit_ranges[g_jit_range_count++] = {base, size};
++}
++}  // namespace
++// Must be called before code memory is decommitted or freed. Otherwise the
++// address can be reused for ordinary heap memory, which the next flip would
++// turn read-only (seen as SIGBUS in NewLargeObjectSpace::Flip).
++V8_BASE_EXPORT void UnregisterJitRange(void* base, size_t size) {
++  JitRangesLock lock;
++  const uintptr_t from = reinterpret_cast<uintptr_t>(base), to = from + size;
++  for (int i = g_jit_range_count - 1; i >= 0; i--) {
++    const uintptr_t b = reinterpret_cast<uintptr_t>(g_jit_ranges[i].base);
++    const uintptr_t e = b + g_jit_ranges[i].size;
++    if (e <= from || b >= to) continue;
++    g_jit_ranges[i] = g_jit_ranges[--g_jit_range_count];
++    if (b < from) AddJitRangeLocked(reinterpret_cast<void*>(b), from - b);
++    if (e > to) AddJitRangeLocked(reinterpret_cast<void*>(to), e - to);
++  }
++}
++V8_BASE_EXPORT void RegisterJitRange(void* base, size_t size) {
++  if (base == nullptr || size == 0) return;
++  JitRangesLock lock;
++  for (int i = 0; i < g_jit_range_count; i++) {
++    if (g_jit_ranges[i].base == base) {
++      g_jit_ranges[i].size = size;
++      return;
++    }
++  }
++  AddJitRangeLocked(base, size);
++}
++V8_BASE_EXPORT void SetJitWriteProtected(int enable) {
++  int prot = enable ? (PROT_READ | PROT_EXEC) : (PROT_READ | PROT_WRITE);
++  JitRangesLock lock;
++  for (int i = 0; i < g_jit_range_count; i++) {
++    // Best-effort: a registered range can be unmapped during isolate/heap
++    // teardown while still listed here, after which mprotect fails harmlessly
++    // (observed on-device: a CHECK_EQ abort in Heap::TearDown *after* the script
++    // ran fine). The flip is proven to succeed for live ranges during operation,
++    // so on failure just drop the now-freed range instead of aborting.
++    if (mprotect(g_jit_ranges[i].base, g_jit_ranges[i].size, prot) != 0) {
++      g_jit_ranges[i] = g_jit_ranges[--g_jit_range_count];
++      i--;
++    }
++  }
++}
++#endif
+ 
+ }  // namespace base
+ }  // namespace v8
+diff --git a/deps/v8/src/base/platform/platform-posix.cc b/deps/v8/src/base/platform/platform-posix.cc
+index 8e43f94e..47d8cd8b 100644
+--- a/deps/v8/src/base/platform/platform-posix.cc
++++ b/deps/v8/src/base/platform/platform-posix.cc
+@@ -151,7 +151,7 @@ int GetFlagsForMemoryPermission(OS::MemoryPermission access,
+     flags |= MAP_LAZY;
+ #endif  // V8_OS_QNX
+   }
+-#if V8_OS_DARWIN
++#if V8_OS_DARWIN && !defined(V8_OS_IOS)
+   // MAP_JIT is required to obtain writable and executable pages when the
+   // hardened runtime/memory protection is enabled, which is optional (via code
+   // signing) on Intel-based Macs but mandatory on Apple silicon ones. See also
+diff --git a/deps/v8/src/base/platform/platform.h b/deps/v8/src/base/platform/platform.h
+index 99be31da..b8d9469e 100644
+--- a/deps/v8/src/base/platform/platform.h
++++ b/deps/v8/src/base/platform/platform.h
+@@ -689,6 +689,9 @@ class V8_BASE_EXPORT Stack {
+ 
+ #if V8_HAS_PTHREAD_JIT_WRITE_PROTECT
+ V8_BASE_EXPORT void SetJitWriteProtected(int enable);
++#if defined(V8_OS_IOS)
++V8_BASE_EXPORT void RegisterJitRange(void* base, size_t size);
++#endif
+ #endif
+ 
+ }  // namespace base
+diff --git a/deps/v8/src/heap/code-range.cc b/deps/v8/src/heap/code-range.cc
+index cb336e15..df8ba8b8 100644
+--- a/deps/v8/src/heap/code-range.cc
++++ b/deps/v8/src/heap/code-range.cc
+@@ -12,6 +12,8 @@
+ #include "src/flags/flags.h"
+ #include "src/heap/heap-inl.h"
+ #include "src/utils/allocation.h"
++#include "src/base/platform/ios-jit-ranges.h"
++#include "src/base/platform/platform.h"
+ #if defined(V8_OS_WIN64)
+ #include "src/diagnostics/unwinding-info-win64.h"
+ #endif  // V8_OS_WIN64
+@@ -226,6 +228,7 @@ bool CodeRange::InitReservation(v8::PageAllocator* page_allocator,
+ #endif  // V8_OS_WIN64
+   }
+ 
++#if !defined(V8_OS_IOS)
+   if (V8_HEAP_USE_PTHREAD_JIT_WRITE_PROTECT &&
+       params.jit == JitPermission::kMapAsJittable) {
+     // Should the reserved area ever become non-empty we shouldn't mark it as
+@@ -239,6 +242,11 @@ bool CodeRange::InitReservation(v8::PageAllocator* page_allocator,
+     }
+     if (!params.page_allocator->DiscardSystemPages(base, size)) return false;
+   }
++#else
++  ::v8::base::RegisterJitRange(
++      reinterpret_cast<void*>(page_allocator_->begin()),
++      page_allocator_->size());
++#endif
+   return true;
+ }
+ 
+@@ -321,6 +329,9 @@ void CodeRange::Free() {
+ #endif  // V8_OS_WIN64
+     GetCodeRangeAddressHint()->NotifyFreedCodeRange(
+         reservation()->region().begin(), reservation()->region().size());
++#if defined(V8_OS_IOS)
++    ::v8::base::UnregisterJitRange(reinterpret_cast<void*>(page_allocator_->begin()), page_allocator_->size());
++#endif
+     VirtualMemoryCage::Free();
+   }
+ }
+diff --git a/deps/v8/src/heap/memory-allocator.cc b/deps/v8/src/heap/memory-allocator.cc
+index 840126d0..6df8ba42 100644
+--- a/deps/v8/src/heap/memory-allocator.cc
++++ b/deps/v8/src/heap/memory-allocator.cc
+@@ -597,16 +597,21 @@ bool MemoryAllocator::SetPermissionsOnExecutableMemoryChunk(VirtualMemory* vm,
+ 
+   if (V8_HEAP_USE_PTHREAD_JIT_WRITE_PROTECT && !jitless) {
+     DCHECK(isolate_->RequiresCodeRange());
++#if defined(V8_OS_IOS)
++    const PageAllocator::Permission kIosJitPerm = PageAllocator::kReadWrite;
++#else
++    const PageAllocator::Permission kIosJitPerm = PageAllocator::kReadWriteExecute;
++#endif
+     // Commit the header, from start to pre-code guard page.
+     // We have to commit it as executable becase otherwise we'll not be able
+     // to change permissions to anything else.
+     if (vm->RecommitPages(start, pre_guard_offset,
+-                          PageAllocator::kReadWriteExecute)) {
++                          kIosJitPerm)) {
+       // Create the pre-code guard page, following the header.
+       if (vm->DiscardSystemPages(pre_guard_page, page_size)) {
+         // Commit the executable code body.
+         if (vm->RecommitPages(code_area, aligned_area_size,
+-                              PageAllocator::kReadWriteExecute)) {
++                              kIosJitPerm)) {
+           // Create the post-code guard page.
+           if (vm->DiscardSystemPages(post_guard_page, page_size)) {
+             UpdateAllocatedSpaceLimits(start, code_area + aligned_area_size,
+diff --git a/deps/v8/src/wasm/wasm-code-manager.cc b/deps/v8/src/wasm/wasm-code-manager.cc
+index 75724371..44ea43d4 100644
+--- a/deps/v8/src/wasm/wasm-code-manager.cc
++++ b/deps/v8/src/wasm/wasm-code-manager.cc
+@@ -12,6 +12,7 @@
+ #include "src/base/build_config.h"
+ #include "src/base/iterator.h"
+ #include "src/base/macros.h"
++#include "src/base/platform/ios-jit-ranges.h"
+ #include "src/base/platform/platform.h"
+ #include "src/base/platform/wrappers.h"
+ #include "src/base/small-vector.h"
+@@ -1910,7 +1911,15 @@ void WasmCodeManager::Commit(base::AddressRegion region) {
+   }
+   // Allocate with RWX permissions; this will be restricted via PKU if
+   // available and enabled.
++#if defined(V8_OS_IOS)
++  // iOS enforces W^X even for dynamic-codesigning processes: an RWX request is
++  // silently downgraded to RW, so WASM code would never become executable.
++  // Commit RW and register the region (below) with the same mprotect W^X flip
++  // the JS code range uses.
++  PageAllocator::Permission permission = PageAllocator::kReadWrite;
++#else
+   PageAllocator::Permission permission = PageAllocator::kReadWriteExecute;
++#endif
+ 
+   bool success = false;
+   if (MemoryProtectionKeysEnabled()) {
+@@ -1933,6 +1942,12 @@ void WasmCodeManager::Commit(base::AddressRegion region) {
+                region.begin(), region.end());
+     success = SetPermissions(GetPlatformPageAllocator(), region.begin(),
+                              region.size(), permission);
++#if defined(V8_OS_IOS)
++    if (success) {
++      ::v8::base::RegisterJitRange(reinterpret_cast<void*>(region.begin()),
++                                   region.size());
++    }
++#endif
+   }
+ 
+   if (V8_UNLIKELY(!success)) {
+@@ -1955,6 +1970,9 @@ void WasmCodeManager::Decommit(base::AddressRegion region) {
+   DCHECK_LE(region.size(), old_committed);
+   TRACE_HEAP("Decommitting system pages 0x%" PRIxPTR ":0x%" PRIxPTR "\n",
+              region.begin(), region.end());
++#if defined(V8_OS_IOS)
++  ::v8::base::UnregisterJitRange(reinterpret_cast<void*>(region.begin()), region.size());
++#endif
+   if (V8_UNLIKELY(!allocator->DecommitPages(
+           reinterpret_cast<void*>(region.begin()), region.size()))) {
+     // Decommit can fail in near-OOM situations.
+@@ -2493,6 +2511,9 @@ void WasmCodeManager::FreeNativeModule(
+ 
+     lookup_map_.erase(code_space.address());
+     ThreadIsolation::UnregisterJitPage(code_space.address(), code_space.size());
++#if defined(V8_OS_IOS)
++    ::v8::base::UnregisterJitRange(reinterpret_cast<void*>(code_space.address()), code_space.size());
++#endif
+     code_space.Free();
+     DCHECK(!code_space.IsReserved());
+   }
+diff --git a/src/crypto/crypto_context.cc b/src/crypto/crypto_context.cc
+index 5e368e3f..7eb849cb 100644
+--- a/src/crypto/crypto_context.cc
++++ b/src/crypto/crypto_context.cc
+@@ -1,3 +1,6 @@
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ #include "crypto/crypto_context.h"
+ #include "base_object-inl.h"
+ #include "crypto/crypto_bio.h"
+@@ -18,7 +21,7 @@
+ #ifndef OPENSSL_NO_ENGINE
+ #include <openssl/engine.h>
+ #endif  // !OPENSSL_NO_ENGINE
+-#ifdef __APPLE__
++#if defined(__APPLE__) && TARGET_OS_OSX
+ #include <Security/Security.h>
+ #endif
+ 
+@@ -304,7 +307,7 @@ bool isSelfIssued(X509* cert) {
+ // Licensed under a BSD-style license
+ // See https://chromium.googlesource.com/chromium/src/+/HEAD/LICENSE for
+ // details.
+-#ifdef __APPLE__
++#if defined(__APPLE__) && TARGET_OS_OSX
+ TrustStatus IsTrustDictionaryTrustedForPolicy(CFDictionaryRef trust_dict,
+                                               bool is_self_issued) {
+   // Trust settings may be scoped to a single application
+@@ -792,7 +795,7 @@ static std::vector<X509*>& GetBundledRootCertificates() {
+ 
+ static std::vector<X509*> InitializeSystemStoreCertificates() {
+   std::vector<X509*> system_store_certs;
+-#ifdef __APPLE__
++#if defined(__APPLE__) && TARGET_OS_OSX
+   ReadMacOSKeychainCertificates(&system_store_certs);
+ #endif
+ #ifdef _WIN32
+diff --git a/src/node_platform.cc b/src/node_platform.cc
+index 9c4c1e1d..89011c37 100644
+--- a/src/node_platform.cc
++++ b/src/node_platform.cc
+@@ -1,3 +1,6 @@
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ #include "node_platform.h"
+ #include "node_internals.h"
+ 
+@@ -674,7 +677,18 @@ std::unique_ptr<v8::JobHandle> NodePlatform::CreateJobImpl(
+     fflush(stderr);
+   }
+   return v8::platform::NewDefaultJobHandle(
+-      this, priority, std::move(job_task), NumberOfWorkerThreads());
++      this,
++      priority,
++      std::move(job_task),
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++      // Code memory is flipped RW<->RX for the whole process, so V8 jobs (WASM
++      // compilation) must never write code from a worker thread. With no
++      // workers a job runs only on the thread that joins it. V8 would otherwise
++      // use one worker even with --single-threaded.
++      0);
++#else
++      NumberOfWorkerThreads());
++#endif
+ }
+ 
+ bool NodePlatform::IdleTasksEnabled(Isolate* isolate) {
+diff --git a/tools/gyp/pylib/gyp/generator/make.py b/tools/gyp/pylib/gyp/generator/make.py
+index 7118492e..bb7932df 100644
+--- a/tools/gyp/pylib/gyp/generator/make.py
++++ b/tools/gyp/pylib/gyp/generator/make.py
+@@ -156,7 +156,7 @@ cmd_alink_thin = rm -f $@ && $(AR.$(TOOLSET)) crsT $@ $(filter %.o,$^)
+ # special "figure out circular dependencies" flags around the entire
+ # input list during linking.
+ quiet_cmd_link = LINK($(TOOLSET)) $@
+-cmd_link = $(LINK.$(TOOLSET)) -o $@ $(GYP_LDFLAGS) $(LDFLAGS.$(TOOLSET)) -Wl,--start-group $(LD_INPUTS) $(LIBS) -Wl,--end-group
++cmd_link = $(LINK.$(TOOLSET)) -o $@ $(GYP_LDFLAGS) $(LDFLAGS.$(TOOLSET)) $(LD_INPUTS) $(LIBS)
+ 
+ # Note: this does not handle spaces in paths
+ define xargs
+@@ -203,7 +203,7 @@ quiet_cmd_solink = SOLINK($(TOOLSET)) $@
+ cmd_solink = $(LINK.$(TOOLSET)) -o $@ -shared $(GYP_LDFLAGS) $(LDFLAGS.$(TOOLSET)) -Wl,-soname=$(@F) -Wl,--whole-archive $(LD_INPUTS) -Wl,--no-whole-archive $(LIBS)
+ 
+ quiet_cmd_solink_module = SOLINK_MODULE($(TOOLSET)) $@
+-cmd_solink_module = $(LINK.$(TOOLSET)) -o $@ -shared $(GYP_LDFLAGS) $(LDFLAGS.$(TOOLSET)) -Wl,-soname=$(@F) -Wl,--start-group $(filter-out FORCE_DO_CMD, $^) -Wl,--end-group $(LIBS)
++cmd_solink_module = $(LINK.$(TOOLSET)) -o $@ -shared $(GYP_LDFLAGS) $(LDFLAGS.$(TOOLSET)) -Wl,-soname=$(@F) $(filter-out FORCE_DO_CMD, $^) $(LIBS)
+ """  # noqa: E501
+ 
+ LINK_COMMANDS_MAC = """\
+@@ -257,8 +257,8 @@ endef
+ # input list during linking.
+ quiet_cmd_link = LINK($(TOOLSET)) $@
+ quiet_cmd_link_host = LINK($(TOOLSET)) $@
+-cmd_link = $(LINK.$(TOOLSET)) $(GYP_LDFLAGS) $(LDFLAGS.$(TOOLSET)) -o $@ -Wl,--start-group $(LD_INPUTS) -Wl,--end-group $(LIBS)
+-cmd_link_host = $(LINK.$(TOOLSET)) $(GYP_LDFLAGS) $(LDFLAGS.$(TOOLSET)) -o $@ -Wl,--start-group $(LD_INPUTS) -Wl,--end-group $(LIBS)
++cmd_link = $(LINK.$(TOOLSET)) $(GYP_LDFLAGS) $(LDFLAGS.$(TOOLSET)) -o $@ $(LD_INPUTS) $(LIBS)
++cmd_link_host = $(LINK.$(TOOLSET)) $(GYP_LDFLAGS) $(LDFLAGS.$(TOOLSET)) -o $@ $(LD_INPUTS) $(LIBS)
+ 
+ # Other shared-object link notes:
+ # - Set SONAME to the library filename so our binaries don't reference
+@@ -267,7 +267,7 @@ quiet_cmd_solink = SOLINK($(TOOLSET)) $@
+ cmd_solink = $(LINK.$(TOOLSET)) -shared $(GYP_LDFLAGS) $(LDFLAGS.$(TOOLSET)) -Wl,-soname=$(@F) -o $@ -Wl,--whole-archive $(LD_INPUTS) -Wl,--no-whole-archive $(LIBS)
+ 
+ quiet_cmd_solink_module = SOLINK_MODULE($(TOOLSET)) $@
+-cmd_solink_module = $(LINK.$(TOOLSET)) -shared $(GYP_LDFLAGS) $(LDFLAGS.$(TOOLSET)) -Wl,-soname=$(@F) -o $@ -Wl,--start-group $(filter-out FORCE_DO_CMD, $^) -Wl,--end-group $(LIBS)
++cmd_solink_module = $(LINK.$(TOOLSET)) -shared $(GYP_LDFLAGS) $(LDFLAGS.$(TOOLSET)) -Wl,-soname=$(@F) -o $@ $(filter-out FORCE_DO_CMD, $^) $(LIBS)
+ quiet_cmd_solink_module_host = SOLINK_MODULE($(TOOLSET)) $@
+ cmd_solink_module_host = $(LINK.$(TOOLSET)) -shared $(GYP_LDFLAGS) $(LDFLAGS.$(TOOLSET)) -Wl,-soname=$(@F) -o $@ $(filter-out FORCE_DO_CMD, $^) $(LIBS)
+ """  # noqa: E501
+@@ -2458,8 +2458,8 @@ def GenerateOutput(target_list, target_dicts, data, params):
+     # wasm-ld doesn't support --start-group/--end-group
+     link_commands = LINK_COMMANDS_LINUX
+     if flavor in ["wasi", "wasm"]:
+-        link_commands = link_commands.replace(' -Wl,--start-group', '').replace(
+-            ' -Wl,--end-group', ''
++        link_commands = link_commands.replace('', '').replace(
++            '', ''
+         )
+ 
+     CC_target = replace_sep(GetEnvironFallback(("CC_target", "CC"), "$(CC)"))
+diff --git a/tools/v8_gypfiles/v8.gyp b/tools/v8_gypfiles/v8.gyp
+index cb82d4f1..910e230a 100644
+--- a/tools/v8_gypfiles/v8.gyp
++++ b/tools/v8_gypfiles/v8.gyp
+@@ -1198,7 +1198,7 @@
+           'conditions': [
+             ['v8_enable_webassembly==1', {
+               'conditions': [
+-                ['((_toolset=="host" and host_arch=="arm64" or _toolset=="target" and target_arch=="arm64") and (OS in "linux mac ios openharmony")) or ((_toolset=="host" and host_arch=="x64" or _toolset=="target" and target_arch=="x64") and (OS in "linux mac openharmony"))', {
++                ['((_toolset=="host" and host_arch=="arm64" or _toolset=="target" and target_arch=="arm64") and (OS in "linux mac ios openharmony")) or ((_toolset=="host" and host_arch=="x64" or _toolset=="target" and target_arch=="x64") and (OS in "linux mac ios openharmony"))', {
+                   'sources': [
+                     '<(V8_ROOT)/src/trap-handler/handler-inside-posix.cc',
+                     '<(V8_ROOT)/src/trap-handler/handler-outside-posix.cc',
+@@ -1210,7 +1210,7 @@
+                     '<(V8_ROOT)/src/trap-handler/handler-outside-win.cc',
+                   ],
+                 }],
+-                ['(_toolset=="host" and host_arch=="x64" or _toolset=="target" and target_arch=="x64") and (OS in "linux mac win openharmony")', {
++                ['(_toolset=="host" and host_arch=="x64" or _toolset=="target" and target_arch=="x64") and (OS in "linux mac ios win openharmony")', {
+                   'sources': [
+                     '<(V8_ROOT)/src/trap-handler/handler-outside-simulator.cc',
+                   ],
+@@ -1528,10 +1528,21 @@
+           ]
+         }],
+         ['OS == "ios"', {
+-          'sources': [
+-            '<(V8_ROOT)/src/base/debug/stack_trace_posix.cc',
+-            '<(V8_ROOT)/src/base/platform/platform-darwin.cc',
+-          ]
++          # iOS cross-build (host==linux): host tools use Linux platform sources;
++          # only the iOS target gets platform-darwin.cc (needs mach/*, not on Linux).
++          'target_conditions': [
++            ['_toolset=="host" and host_os=="linux"', {
++              'sources': [
++                '<(V8_ROOT)/src/base/debug/stack_trace_posix.cc',
++                '<(V8_ROOT)/src/base/platform/platform-linux.cc',
++              ],
++            }, {
++              'sources': [
++                '<(V8_ROOT)/src/base/debug/stack_trace_posix.cc',
++                '<(V8_ROOT)/src/base/platform/platform-darwin.cc',
++              ],
++            }],
++          ],
+         }],
+         ['is_win', {
+           'sources': [

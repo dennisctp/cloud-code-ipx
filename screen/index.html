@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cloud Code</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside>
+  <button id="new" class="main">New session</button>
+  <nav id="list" aria-label="Sessions"></nav>
+  <p id="link" role="status">Connecting…</p>
+</aside>
+<main>
+  <header>
+    <button id="back" aria-label="Back to sessions">‹</button>
+    <div><h1 id="title">No session open</h1><p id="sub"></p></div>
+    <button id="stop">Stop</button>
+    <button id="toggle">Close</button>
+    <button id="remove">Delete</button>
+  </header>
+  <section id="log" aria-live="polite" tabindex="0"></section>
+  <form id="send">
+    <textarea id="text" rows="1" enterkeyhint="send" placeholder="Type here" aria-label="Input"></textarea>
+    <button class="main">Send</button>
+  </form>
+</main>
+<dialog id="dlg">
+  <form method="dialog" id="make">
+    <h2>New session</h2>
+    <label>Type <select id="type"></select></label>
+    <label>Name <input id="name" maxlength="60" placeholder="Optional"></label>
+    <label>Folder <input id="folder" spellcheck="false" placeholder="Optional: a new one with this name"></label>
+    <menu><button value="no" type="button" id="cancel">Cancel</button><button class="main" value="yes">Start</button></menu>
+  </form>
+</dialog>
+<script src="screen.js"></script>
+</body>
+</html>

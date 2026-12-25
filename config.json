@@ -1,0 +1,8 @@
+{
+  "attention": "/var/jb/Applications/CloudCode.app/CloudCode",
+  "projects": "/var/jb/var/mobile/Projects",
+  "types": [
+    {"name": "Claude Code", "plugin": "claude-code", "markdown": true, "settings": {"command": "/var/jb/var/mobile/cloud-code-ipx/runtime/claude", "args": ["--append-system-prompt", "You run on a jailbroken iPhone X (iOS 16, arm64, rootless; user mobile). Programs are under /var/jb/usr/bin; the system folders are read-only. Usually installed: python3, git, rg, jq, curl, clang, make, cmake, perl, lua5.4, sqlite3, go. iOS only runs signed programs: clang signs what it builds, but after 'go build -o NAME' run 'ldid -S NAME' before starting it ('go run' does not work). Photos the user attaches are saved in the Photos folder of the project. More can be installed with 'sudo apt-get install'; ask the user first. The user reads your replies in a small phone app. To show a web page, save it in a folder, serve that folder in the background with 'python3 -m http.server PORT --bind 127.0.0.1', and reply with the link http://127.0.0.1:PORT/ on its own line: tapping it opens the page inside the app. Stop the server when it is no longer needed."]}},
+    {"name": "Phone shell", "plugin": "program", "settings": {"command": "/var/jb/usr/bin/bash", "first": "trap : INT", "env": {"PATH": "/var/jb/var/mobile/cloud-code-ipx/runtime/tools:/var/jb/usr/local/bin:/var/jb/usr/bin:/var/jb/bin:/var/jb/usr/sbin:/usr/bin:/bin:/usr/sbin:/sbin", "LC_CTYPE": "UTF-8", "GOFLAGS": "-ldflags=-r=/var/jb/usr/lib", "GOROOT": "/var/jb/usr/lib/go", "TMUX_TMPDIR": "/tmp"}}}
+  ]
+}

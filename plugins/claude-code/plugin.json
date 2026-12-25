@@ -1,0 +1,10 @@
+{
+  "name": "claude-code",
+  "start": "index.mjs",
+  "places": {"skills": {"path": "~/.claude/skills"}, "memory": {"path": "~/.claude", "only": ["CLAUDE.md"]}},
+  "options": [
+    {"id": "mode", "name": "Mode", "icon": "checkmark.shield", "note": "Plan first: Claude shows a plan and waits for your OK before it changes anything. Allow everything runs any command without asking.", "choices": [["", "Ask every time"], ["plan", "Plan first"], ["edits", "Allow file changes"], ["all", "Allow everything"]]},
+    {"id": "model", "name": "Model", "icon": "cpu", "choices": [["", "Default model"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["haiku", "Haiku"]]},
+    {"id": "effort", "name": "Effort", "icon": "gauge", "note": "How much Claude thinks. More is slower and uses more of your limit. Haiku has no effort levels.", "choices": [["", "Default effort"], ["low", "Low effort"], ["medium", "Medium effort"], ["high", "High effort"], ["max", "Maximum effort"]]}
+  ]
+}
