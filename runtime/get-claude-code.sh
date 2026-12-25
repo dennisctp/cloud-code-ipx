@@ -1,6 +1,6 @@
 #!/bin/bash
 # Download Claude Code from npm into build/runtime/cc. It is not part of this repository and is not changed.
-# 2.1.112 is the last version published as JavaScript; later ones are native programs that cannot run on iOS.
+# 2.1.112 is the last version published as JavaScript; later ones are native programs with no official iOS version.
 set -eo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"; V=2.1.112; T="$HERE/build/claude-code-$V.tgz"
 WANT=9FUgJ0EOvILyhIqxFKNVliebiUjL68dwpEW3eGSSe0vkVDJ1c5qMDNWc22gW3zkD7zRAqtfQPSGv0t4vMM2DPA==

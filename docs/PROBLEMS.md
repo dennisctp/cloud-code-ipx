@@ -38,7 +38,7 @@ A rootless jailbreak cannot add `/bin/sh`; it is at `/var/jb/bin/sh`. `runtime/s
 
 ### Claude Code after 2.1.112 does not start
 
-From 2.1.113 the npm package contains a native program per platform and no JavaScript version. There is none for iOS. Automatic updates are off (`DISABLE_AUTOUPDATER=1`).
+From 2.1.113 the npm package contains a native program per platform and no JavaScript version. There is no official one for iOS. Other projects adapt the macOS program so that it runs on some devices (see *Similar projects* in the README); that is not done here. Automatic updates are off (`DISABLE_AUTOUPDATER=1`).
 
 ### Claude Code refuses a plain `sleep`
 

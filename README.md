@@ -32,7 +32,7 @@ Tested on one phone: **iPhone X (iPhone10,6, A11), iOS 16.7.16, palera1n rootles
 | Remote Control | not tested; tokens from `claude setup-token` do not support it |
 | Other phones and iOS versions | not tested, see [Other devices](#other-devices) |
 
-It uses Claude Code **2.1.112**, the last version published as JavaScript. Newer versions are native programs for macOS, Linux and Windows and do not run on iOS, so this one will not get updates.
+It uses Claude Code **2.1.112**, the last version published as JavaScript. Newer versions are native programs, and there is no official one for iOS. This project does not run them, so it stays on 2.1.112. Other projects do run newer versions on some devices, by adapting the macOS program: see [Similar projects](#similar-projects).
 
 ## Before you start
 
@@ -172,6 +172,16 @@ ssh iphone-x 'cd ~/cloud-code-ipx/runtime; for t in smoke jit-test wasm-race; do
 ```
 
 `wasm-race.mjs` is the important one: run it at least ten times. An exit code of 138 is the crash described in [docs/PROBLEMS.md](docs/PROBLEMS.md).
+
+## Similar projects
+
+Look at these first; one may suit your phone better. The device notes come from their own pages; none was tried here, and none of them lists the iPhone X as tested.
+
+- **Newer Claude Code versions:** [CCForiOS](https://github.com/realAndi/CCForiOS) (needs an A12 or newer), [owngoal-dev/claude](https://github.com/owngoal-dev/claude), [claude-code-ios](https://github.com/TahaKeremEris/claude-code-ios) (tested on an iPhone 13), [ipad-cc](https://github.com/cagdaskemik/ipad-cc) (iPad Pro with A9X, also voice and screen control).
+- **Node.js:** [nodejs-for-ios](https://github.com/realAndi/nodejs-for-ios) has a newer Node with npm; [node-ios](https://github.com/j0shua-SYSON/node-ios) is what the Node part here started from.
+- **A terminal app for Claude Code:** [CodeTerm](https://github.com/TahaKeremEris/codeterm).
+
+What is different here is the native chat app with approvals, files, a widget and a share menu entry, and that it was made and tested on an iPhone X.
 
 ## Remove it
 
