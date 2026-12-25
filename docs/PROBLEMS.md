@@ -72,6 +72,10 @@ iOS suspends the app, so the app cannot do it. The core starts the app's own pro
 
 iOS kept the old widget program running and asked that one what it offers. `install.sh` now stops it before `uicache`.
 
+### The widget shows an old state
+
+A request to redraw the widget from outside the home screen is ignored without an error unless the program has the permission `com.apple.chronoservices` (in `app/app.entitlements`). Without it the widget only changes every 15 minutes. With it, iOS still waits while the widget is not visible: in our test it was redrawn in the same second the home screen was shown.
+
 ### The camera opens, but pressing the shutter does nothing
 
 The picture is taken, but the app never gets it, and a second one is not possible. The system log showed `IOSurface open failed: e00002e2 (likely sandbox violation)`. An app signed with `platform-application` must list the system drivers it uses: see `com.apple.security.iokit-user-client-class` in `app/app.entitlements`. `IOSurfaceRootUserClient` is the one named in the log.

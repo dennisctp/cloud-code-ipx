@@ -97,7 +97,7 @@ Then open **Cloud Code** on the phone and tap **+**.
 
 ## Using the app
 
-- **New session:** tap **+** and choose a type. Each session gets its own folder in `~/Projects`, named after it, just like starting Claude Code inside a project folder. You can enter another folder instead.
+- **New session:** tap **+** and choose a type. Each session gets its own folder in `/var/mobile/Projects`, named after it, just like starting Claude Code inside a project folder. You can enter another folder instead.
 - **Approvals:** Claude Code asks before it changes something. **Allow all** stops the questions until that session is closed. It then does anything without asking, so use it with care.
 - **Buttons above the input:** mode, model and effort for this session. In *Plan first* Claude shows a plan and waits for your OK before it changes anything.
 - **/ and @:** type `/` for commands and skills, `@` for a project file. **Microphone:** dictation; choose the language in Settings.
@@ -189,7 +189,7 @@ What is different here is the native chat app with approvals, files, a widget an
 ssh iphone-x 'bash ~/cloud-code-ipx/core/start.sh stop; sudo rm -rf /var/jb/Applications/CloudCode.app /var/jb/Library/LaunchDaemons/com.cloudcodeipx.core.plist; sudo uicache -a; rm -rf ~/cloud-code-ipx'
 ```
 
-Your projects stay in `~/Projects`, and Claude Code's own data in `~/.claude`.
+Your projects stay in `/var/mobile/Projects` (sessions made with an older version: `~/Projects`), and Claude Code's own data in `~/.claude`.
 
 ## Credits and license
 
