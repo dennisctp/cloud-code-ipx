@@ -5,6 +5,7 @@ import {createInterface} from 'node:readline';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {hint, skills, turn} from './skills.mjs';
 const MAX = 20000;                       // characters shown per tool result
 const IMAGE = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp'};
 const FLAGS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--include-partial-messages', '--verbose', '--permission-prompt-tool', 'stdio'];
@@ -149,7 +150,8 @@ export default function ({settings, folder, resume, at, fork, option = () => ''}
       const names = files.length ? `${t ? '\n\n' : ''}[Attached: ${files.map(f => tidy(f)).join(', ')}]` : '';
       if (asks.length) return answer(t + names);
       const pictures = files.filter(f => IMAGE[path.extname(f).toLowerCase()]).map(f => ({type: 'image', source: {type: 'base64', media_type: IMAGE[path.extname(f).toLowerCase()], data: fs.readFileSync(f).toString('base64')}}));
-      said = false; emit({state: 'busy'}); write({type: 'user', ...(id ? {uuid: id} : {}), message: {role: 'user', content: pictures.length ? [...pictures, {type: 'text', text: t + names}] : t + names}});
+      let about = ''; try { about = hint(t); } catch (e) { console.log('skills:', e.message); }
+      said = false; emit({state: 'busy'}); write({type: 'user', ...(id ? {uuid: id} : {}), message: {role: 'user', content: pictures.length ? [...pictures, {type: 'text', text: t + names + about}] : t + names + about}});
     },
     stop() { write({type: 'control_request', request_id: `stop${++n}`, request: {subtype: 'interrupt'}}); },
     close() { p.stdin.end(); setTimeout(() => { if (p.exitCode === null) p.kill(); }, 4000); return gone; },
@@ -169,6 +171,8 @@ export default function ({settings, folder, resume, at, fork, option = () => ''}
 const run = (settings, args) => new Promise((ok, no) => execFile(settings.command, args, {timeout: 40000, cwd: os.tmpdir(), env: {...process.env, ...settings.env}}, (e, out, err) => e ? no(new Error((err || out || e.message).trim().slice(0, 300))) : ok(out)).stdin.end());
 const named = name => { if (!/^[A-Za-z0-9_][A-Za-z0-9_-]{0,39}$/.test(name || '')) throw new Error('Use letters, numbers, - and _ for the name'); return name; };
 export const calls = {
+  skills: () => skills(),
+  skill(settings, {name, on}) { turn(name, on); return {}; },          // for sessions started or reopened afterwards
   // How much of the plan's limits is used, as of the last reply on this phone. used: 0 to 1
   limits() {
     let x; try { x = JSON.parse(fs.readFileSync(LIMITS_FILE, 'utf8')); } catch { return {at: 0, rows: []}; }

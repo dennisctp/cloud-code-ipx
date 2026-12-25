@@ -6,6 +6,9 @@ clang-18 -target arm64-apple-ios15.0 -isysroot "$SDK" -fobjc-arc -Os -Wall -Wno-
   -fuse-ld="$LLVM/ld64.lld" -Wl,-platform_version,ios,15.0,16.5 -Wl,-arch,arm64 -Wl,-syslibroot,"$SDK" \
   -framework UIKit -framework Foundation -framework CoreGraphics -framework SafariServices -framework PhotosUI -framework AudioToolbox -framework UserNotifications -framework UniformTypeIdentifiers -framework AVFoundation -framework Speech
 "${LDID:-ldid}" -Sapp.entitlements $A/CloudCode
+clang-18 -target arm64-apple-ios15.0 -isysroot "$SDK" -fobjc-arc -Os -Wall attention.m -o $A/Attention \
+  -fuse-ld="$LLVM/ld64.lld" -Wl,-platform_version,ios,15.0,16.5 -Wl,-arch,arm64 -Wl,-syslibroot,"$SDK" -framework Foundation -framework AudioToolbox -framework UserNotifications
+"${LDID:-ldid}" -Sattention.entitlements $A/Attention
 S=$A/PlugIns/Share.appex; mkdir -p $S; cp share/Info.plist $S/       # the entry in the share menu
 clang-18 -target arm64-apple-ios15.0 -isysroot "$SDK" -fobjc-arc -fapplication-extension -Os -Wall share/main.m -o $S/Share \
   -fuse-ld="$LLVM/ld64.lld" -Wl,-platform_version,ios,15.0,16.5 -Wl,-arch,arm64 -Wl,-syslibroot,"$SDK" -Wl,-e,_NSExtensionMain \

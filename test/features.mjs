@@ -41,6 +41,15 @@ const at = (id, f) => path.join(live[id].folder, f), tests = {
     await c('add', {name, target: 'http://127.0.0.1:9/mcp', key: 'not-real'}); const l = await c('connectors'); check(l.some(x => x.name === name) && !JSON.stringify(l).includes('not-real'), 'not listed, or the key is shown'); await c('remove', {name}); check(!(await c('connectors')).some(x => x.name === name), 'not removed');
     for (const bad of ['--scope', 'a b', '']) await c('add', {name: bad, target: 'x'}).then(() => check(false, 'bad name accepted'), () => {});
   },
+  async 'proposing a skill'() {           // needs a skill in ~/.claude/skills-off
+    const q = {t: T, place: 'skills-off'}, n = 'cc-poem', dir = p => p + '/' + n + '/SKILL.md', text = '---\nname: cc-poem\ndescription: House rules for writing poems about lighthouses. Use for every lighthouse poem.\n---\nEvery poem must end with the word PAPAYA.\n';
+    const gone = async () => { await file('DELETE', {...q, p: n}); await file('DELETE', {t: T, place: 'skills', p: n}); }; await gone(); await file('POST', {...q, p: dir('.')}, text); const on = async () => (await post({type: T, call: 'skills'})).answer.find(k => k.name === n)?.on;
+    try {
+      const id = await start('t propose', {}), a = await say(id, 'Write a set of three poems about lighthouses for my website, in a file poems.txt.'); console.log('proposal:', a.trim().slice(0, 400)); check(a.includes(n), 'not proposed: ' + JSON.stringify(live[id].log.slice(-3)).slice(0, 900)); check(await on() === false, 'switched on without asking');
+      let b = await say(id, 'Yes, turn it on.'); for (let i = 0; i < 12 && live[id].log.at(-1).choices; i++) b = await say(id, live[id].log.at(-1).choices[0]); check(await on() === true, 'not switched on: ' + JSON.stringify(live[id].log.slice(2).map(m => m.fold ? [m.fold.title, m.fold.detail, m.fold.state, m.fold.text?.slice(0, 80)] : m.out || m.in)).slice(0, 1500)); check(/papaya/i.test(fs.existsSync(at(id, 'poems.txt')) ? fs.readFileSync(at(id, 'poems.txt'), 'utf8') : ''), 'not followed');
+      const other = await start('t plain', {mode: 'all'}), c = await say(other, 'Make a file hello.txt that contains the word hello.'); console.log('plain task:', c.trim().slice(0, 200)); check(fs.existsSync(at(other, 'hello.txt')), 'a simple task was held up: ' + c);
+    } finally { await gone(); }
+  },
   async 'skills and memory'() {
     const q = {t: T, place: 'skills'}, p = 'cc-check/SKILL.md', text = '---\nname: cc-check\ndescription: Says the secret fruit. Use when asked for the secret fruit.\n---\nThe secret fruit is PAPAYA.\n';
     let r = await file('PUT', {...q, p}, text); check(r[0] === 200, r[1]); try {

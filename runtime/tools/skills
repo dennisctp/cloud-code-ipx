@@ -1,0 +1,3 @@
+#!/var/jb/bin/sh
+# For agents: search the skills that are switched off, and switch one on after the user agreed.
+D=/var/jb/var/mobile/cloud-code-ipx; exec "$D/runtime/node" --predictable --single-threaded --disable-wasm-trap-handler "$D/plugins/claude-code/skills.mjs" "$@"

@@ -425,7 +425,7 @@ static NSCache<NSString *, UIImage *> *Pictures(void) { static NSCache *c; if (!
 
 #pragma mark Pages
 @interface Row : NSObject
-@property (nonatomic) NSString *title, *value, *icon, *sub; @property (nonatomic, copy) void (^del)(void); @property (nonatomic) BOOL isSwitch, on, red, check; @property (nonatomic, copy) void (^act)(BOOL on);
+@property (nonatomic) NSString *title, *value, *icon, *sub; @property (nonatomic, copy) void (^del)(void); @property (nonatomic) BOOL isSwitch, on, red, check; @property (nonatomic, copy) void (^act)(BOOL on); @property (nonatomic, copy) void (^open)(void);      // open: a tap on a row with a switch
 @end
 @implementation Row
 @end
@@ -449,7 +449,7 @@ static Row *S(NSString *t, NSString *icon, BOOL on, void (^act)(BOOL)) { Row *r 
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
     Row *r = [self row:i]; NSString *kind = r.sub ? @"b" : @"r"; UITableViewCell *c = [t dequeueReusableCellWithIdentifier:kind] ?: [[UITableViewCell alloc] initWithStyle:r.sub ? UITableViewCellStyleSubtitle : UITableViewCellStyleValue1 reuseIdentifier:kind];
     c.textLabel.text = r.title; c.textLabel.textColor = r.red ? UIColor.systemRedColor : UIColor.labelColor; c.detailTextLabel.text = r.sub ?: r.value; c.detailTextLabel.numberOfLines = r.sub ? 3 : 1; c.detailTextLabel.textColor = UIColor.secondaryLabelColor; c.imageView.image = r.icon ? [UIImage systemImageNamed:r.icon] : nil; c.imageView.tintColor = r.red ? UIColor.systemRedColor : ACCENT; c.accessoryView = nil;
-    c.accessoryType = r.check ? UITableViewCellAccessoryCheckmark : r.value && r.act ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone; c.selectionStyle = r.act && !r.isSwitch ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+    c.accessoryType = r.check ? UITableViewCellAccessoryCheckmark : r.value && r.act ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone; c.selectionStyle = r.open || (r.act && !r.isSwitch) ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
     if (r.isSwitch) { UISwitch *w = [UISwitch new]; w.on = r.on; w.onTintColor = ACCENT; w.accessibilityLabel = r.title; __weak UISwitch *ww = w; [w addAction:[UIAction actionWithHandler:^(UIAction *a) { Tick(); r.act(ww.on); }] forControlEvents:UIControlEventValueChanged]; c.accessoryView = w; }
     return c;
 }
@@ -459,7 +459,7 @@ static Row *S(NSString *t, NSString *icon, BOOL on, void (^act)(BOOL)) { Row *r 
         done(NO); UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Delete “%@”?", r.title] message:@"This cannot be undone." preferredStyle:UIAlertControllerStyleAlert]; [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]]; [a addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *k) { r.del(); }]]; [me presentViewController:a animated:YES completion:nil]; }];
     return [UISwipeActionsConfiguration configurationWithActions:@[d]];
 }
-- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i { [t deselectRowAtIndexPath:i animated:YES]; Row *r = [self row:i]; if (r.act && !r.isSwitch) { Tick(); r.act(YES); } }
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i { [t deselectRowAtIndexPath:i animated:YES]; Row *r = [self row:i]; if (r.open) { Tick(); r.open(); } else if (r.act && !r.isSwitch) { Tick(); r.act(YES); } }
 @end
 static Page *NewPage(NSString *title, NSArray *(^build)(Page *)) { Page *p = [[Page alloc] initWithStyle:UITableViewStyleInsetGrouped]; p.title = title; p.build = build; return p; }
 #include "pages.m"
@@ -932,6 +932,8 @@ static void RedrawWidget(void);
     if ([v isEqual:@"fold"]) { NSArray *g = c.session[@"log"]; int k = x.intValue; for (NSUInteger i = 0; i < g.count; i++) if (g[i][@"fold"] && k-- == 0) { NSIndexPath *p = [NSIndexPath indexPathForRow:i inSection:0]; [c.table scrollToRowAtIndexPath:p atScrollPosition:UITableViewScrollPositionTop animated:NO]; [c.table layoutIfNeeded]; Entry *e = (id)[c.table cellForRowAtIndexPath:p]; if (e.toggle) e.toggle(); [c.table scrollToRowAtIndexPath:p atScrollPosition:UITableViewScrollPositionTop animated:NO]; } }
     if ([v isEqual:@"files"]) [c files];
     if ([v isEqual:@"settings"]) [l settings];
+    if ([v isEqual:@"find"]) { Page *g = (Page *)((UINavigationController *)n.presentedViewController).topViewController; g.navigationItem.searchController.searchBar.text = x; [g.navigationItem.searchController setActive:YES]; }
+    if ([v isEqual:@"switch"]) { Page *g = (Page *)((UINavigationController *)n.presentedViewController).topViewController; for (UITableViewCell *k in g.tableView.visibleCells) if ([k.textLabel.text isEqual:x]) { UISwitch *w = (UISwitch *)k.accessoryView; [w setOn:!w.on animated:YES]; [w sendActionsForControlEvents:UIControlEventValueChanged]; } }
     if ([v isEqual:@"page"]) ShowPage(c, x, [c isKindOfClass:Chat.class] ? c.sid : nil);
     if ([v isEqual:@"type"]) { [c.input becomeFirstResponder]; c.input.text = x; c.input.selectedRange = NSMakeRange(x.length, 0); [c textViewDidChange:c.input]; }
     if ([v isEqual:@"complete"]) [c complete:x];
@@ -976,28 +978,5 @@ static void RedrawWidget(void);
 }
 #endif
 @end
-// "CloudCode --attention {json}": started by the core, so it also works when the app is closed.
-@interface UNUserNotificationCenter (Private)
-- (instancetype)initWithBundleIdentifier:(NSString *)b;
-@end
-// The widget shows the sessions' states; this asks iOS to draw it again.
-@interface CHSTimelineController : NSObject
-- (instancetype)initWithExtensionBundleIdentifier:(NSString *)b kind:(NSString *)k;
-- (id)reloadTimeline;
-@end
-static void RedrawWidget(void) { dlopen("/System/Library/PrivateFrameworks/ChronoServices.framework/ChronoServices", RTLD_LAZY); { CHSTimelineController *c = [[NSClassFromString(@"CHSTimelineController") alloc] initWithExtensionBundleIdentifier:@"com.cloudcodeipx.app.widget" kind:@"sessions"]; if ([c respondsToSelector:@selector(reloadTimeline)]) [c reloadTimeline]; } }
-static int Attention(NSString *json) {
-    RedrawWidget();
-    NSDictionary *m = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil]; if (!m) return 2;
-    __block int left = 0; __block SystemSoundID s = 0; NSString *tone = m[@"tone"]; void (^ended)(void) = ^{ dispatch_async(dispatch_get_main_queue(), ^{ left--; }); };
-    if (tone.length && AudioServicesCreateSystemSoundID((__bridge CFURLRef)[NSURL fileURLWithPath:tone], &s) == 0) { left++; AudioServicesPlaySystemSoundWithCompletion(s, ended); }
-    if ([m[@"rumble"] boolValue]) { left++; AudioServicesPlaySystemSoundWithCompletion(kSystemSoundID_Vibrate, ended); }
-    if ([m[@"banner"] boolValue]) @try {
-        UNMutableNotificationContent *n = [UNMutableNotificationContent new]; n.title = m[@"title"] ?: @""; n.body = m[@"body"] ?: @""; n.userInfo = @{@"session": m[@"session"] ?: @""}; left++;
-        [[[UNUserNotificationCenter alloc] initWithBundleIdentifier:@"com.cloudcodeipx.app"] addNotificationRequest:[UNNotificationRequest requestWithIdentifier:[@"s" stringByAppendingString:m[@"session"] ?: @""] content:n trigger:nil] withCompletionHandler:^(NSError *e) { if (e) fprintf(stderr, "banner: %s\n", e.localizedDescription.UTF8String); ended(); }];
-    } @catch (NSException *e) { fprintf(stderr, "banner: %s\n", e.reason.UTF8String); left--; }
-    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:10];         // a long ringtone is cut off after 10 seconds
-    while (left > 0 && end.timeIntervalSinceNow > 0) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]];
-    if (s) AudioServicesDisposeSystemSoundID(s); return 0;
-}
-int main(int c, char **v) { @autoreleasepool { if (c == 2 && !strcmp(v[1], "--redraw")) { RedrawWidget(); [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1]]; return 0; } if (c == 3 && !strcmp(v[1], "--attention")) return Attention(@(v[2])); return UIApplicationMain(c, v, nil, @"HCApp"); } }
+#import "redraw.h"
+int main(int c, char **v) { @autoreleasepool { return UIApplicationMain(c, v, nil, @"HCApp"); } }

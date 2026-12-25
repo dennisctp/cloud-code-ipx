@@ -5,7 +5,6 @@
 <key>platform-application</key><true/>
 <key>com.apple.private.security.no-container</key><true/>
 <key>com.apple.private.security.no-sandbox</key><true/>
-<key>com.apple.private.usernotifications.bundle-identifiers</key><array><string>com.cloudcodeipx.app</string></array>
 <key>com.apple.chronoservices</key><true/>
 <key>com.apple.security.iokit-user-client-class</key><array>
   <string>IOSurfaceRootUserClient</string><string>IOSurfaceAcceleratorClient</string><string>AppleJPEGDriverUserClient</string><string>AGXDeviceUserClient</string><string>AGXSharedUserClient</string><string>AGXCommandQueue</string>

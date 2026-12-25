@@ -66,7 +66,11 @@ Its default socket path is too long on a rootless jailbreak. Set `TMUX_TMPDIR=/t
 
 ### A tone or banner while the app is closed
 
-iOS suspends the app, so the app cannot do it. The core starts the app's own program with `--attention`, which plays the tone with AudioToolbox and posts the banner through `UNUserNotificationCenter` with the app's bundle id. It has the entitlement `com.apple.private.usernotifications.bundle-identifiers` for this.
+iOS suspends the app, so the app cannot do it. The core starts a small second program (`app/attention.m`), which plays the tone with AudioToolbox and posts the banner through `UNUserNotificationCenter` with the app's bundle id. It has the entitlement `com.apple.private.usernotifications.bundle-identifiers` for this.
+
+### iOS asks to allow notifications at every start
+
+The answer was never stored. The phone's log said "Approved by user", then "Do not register notification settings for an app that is using a custom data provider" and "Authorization granted: 0". The app's `Info.plist` needs `SBAppUsesLocalNotifications` set to true. With it the log says "Application installed using default data provider". The app asks only when it starts.
 
 ### A new widget does not appear after an update
 

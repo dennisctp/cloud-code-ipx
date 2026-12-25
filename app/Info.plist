@@ -10,6 +10,7 @@
 <key>CFBundleVersion</key><string>1</string>
 <key>MinimumOSVersion</key><string>15.0</string>
 <key>LSRequiresIPhoneOS</key><true/>
+<key>SBAppUsesLocalNotifications</key><true/>
 <key>UIDeviceFamily</key><array><integer>1</integer></array>
 <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.cloudcodeipx.app</string><key>CFBundleURLSchemes</key><array><string>cloudcode</string></array></dict></array>

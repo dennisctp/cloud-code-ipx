@@ -1,7 +1,7 @@
 {
   "name": "claude-code",
   "start": "index.mjs",
-  "places": {"skills": {"path": "~/.claude/skills"}, "memory": {"path": "~/.claude", "only": ["CLAUDE.md"]}},
+  "places": {"skills": {"path": "~/.claude/skills"}, "skills-off": {"path": "~/.claude/skills-off"}, "memory": {"path": "~/.claude", "only": ["CLAUDE.md"]}},
   "options": [
     {"id": "mode", "name": "Mode", "icon": "checkmark.shield", "note": "Plan first: Claude shows a plan and waits for your OK before it changes anything. Allow everything runs any command without asking.", "choices": [["", "Ask every time"], ["plan", "Plan first"], ["edits", "Allow file changes"], ["all", "Allow everything"]]},
     {"id": "model", "name": "Model", "icon": "cpu", "choices": [["", "Default model"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["haiku", "Haiku"]]},
