@@ -2,7 +2,7 @@
 
 # cloud-code-ipx
 
-Run Claude Code **on** a jailbroken iPhone X: not through SSH to another computer, but on the phone itself, with a small native app to use it.
+**Claude Code on the iPhone X and its A11 chip.** Not through SSH to another computer, but on the jailbroken phone itself, with a small native app to use it. Made and tested on a real iPhone X.
 
 This repository contains:
 
@@ -175,7 +175,7 @@ ssh iphone-x 'cd ~/cloud-code-ipx/runtime; for t in smoke jit-test wasm-race; do
 
 ## Similar projects
 
-Look at these first; one may suit your phone better. The device notes come from their own pages; none was tried here, and none of them lists the iPhone X as tested.
+This project is for the iPhone X and its A11 chip. On a newer phone, look at these first; one may suit it better. The device notes come from their own pages; none was tried here, and none of them lists the iPhone X as tested.
 
 - **Newer Claude Code versions:** [CCForiOS](https://github.com/realAndi/CCForiOS) (needs an A12 or newer), [owngoal-dev/claude](https://github.com/owngoal-dev/claude), [claude-code-ios](https://github.com/TahaKeremEris/claude-code-ios) (tested on an iPhone 13), [ipad-cc](https://github.com/cagdaskemik/ipad-cc) (iPad Pro with A9X, also voice and screen control).
 - **Node.js:** [nodejs-for-ios](https://github.com/realAndi/nodejs-for-ios) has a newer Node with npm; [node-ios](https://github.com/j0shua-SYSON/node-ios) is what the Node part here started from.
