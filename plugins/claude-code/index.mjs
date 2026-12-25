@@ -5,7 +5,7 @@ import {createInterface} from 'node:readline';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {hint, skills, turn} from './skills.mjs';
+import {hint, linked, prepare, skills, turn} from './skills.mjs';
 const MAX = 20000;                       // characters shown per tool result
 const IMAGE = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp'};
 const FLAGS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--include-partial-messages', '--verbose', '--permission-prompt-tool', 'stdio'];
@@ -14,9 +14,9 @@ const EDITS = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'];
 
 const LIMITS_FILE = path.resolve(import.meta.dirname, '../../data/limits.json');       // written by runtime/limits.cjs
 
-export default function ({settings, folder, resume, at, fork, option = () => ''}, emit) {
-  const p = spawn(settings.command, [...(settings.args || []), ...FLAGS, ...(option('model') ? ['--model', option('model')] : []), ...(option('effort') ? ['--effort', option('effort')] : []), ...(option('mode') === 'plan' ? ['--permission-mode', 'plan'] : []),
-    ...(resume ? ['--resume', resume, ...(at ? ['--resume-session-at', at] : []), ...(fork ? ['--fork-session'] : [])] : [])], {cwd: folder, windowsHide: true, env: {...process.env, CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: '1', LIMITS_FILE}});
+export default function ({settings, folder, own, resume, at, fork, option = () => ''}, emit) {
+  const p = spawn(settings.command, [...(settings.args || []), ...(own ? ['--add-dir', prepare(own)] : []), ...FLAGS, ...(option('model') ? ['--model', option('model')] : []), ...(option('effort') ? ['--effort', option('effort')] : []), ...(option('mode') === 'plan' ? ['--permission-mode', 'plan'] : []),
+    ...(resume ? ['--resume', resume, ...(at ? ['--resume-session-at', at] : []), ...(fork ? ['--fork-session'] : [])] : [])], {cwd: folder, windowsHide: true, env: {...process.env, CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: '1', LIMITS_FILE, ...(own ? {SESSION_OWN: own} : {})}});
   const write = o => p.stdin.write(JSON.stringify(o) + '\n');
   const waiting = new Map();             // our own requests to Claude Code that have no answer yet
   const request = r => new Promise((ok, no) => {
@@ -127,7 +127,11 @@ export default function ({settings, folder, resume, at, fork, option = () => ''}
       folds.clear(); asks.length = 0; emit({state: 'waiting'});
     }
   });
-  request({subtype: 'initialize'}).then(r => emit({commands: (r.commands || []).map(c => ({name: c.name, hint: c.argumentHint || '', about: (c.description || '').slice(0, 300)}))})).catch(() => {});
+  const commands = r => emit({commands: (r.commands || []).map(c => ({name: c.name, hint: c.argumentHint || '', about: (c.description || '').slice(0, 300)}))});
+  request({subtype: 'initialize'}).then(commands).catch(() => {});
+  // Skills switched on or off for this session while it is open are read again just before the next message.
+  const mine = () => own ? linked(own).sort().join('/') : ''; let known = mine(), held = null;
+  const fresh = async () => { const now = mine(); if (now === known) return; known = now; await request({subtype: 'reload_plugins'}).then(commands).catch(e => console.log('skills:', e.message)); };
   const gone = new Promise(r => p.on('close', r));
   const k = v => v >= 1000 ? `${Math.round(v / 1000)}k` : String(v ?? 0);
   // What the screen can ask for: rows of name and value, grouped.
@@ -150,10 +154,11 @@ export default function ({settings, folder, resume, at, fork, option = () => ''}
       const names = files.length ? `${t ? '\n\n' : ''}[Attached: ${files.map(f => tidy(f)).join(', ')}]` : '';
       if (asks.length) return answer(t + names);
       const pictures = files.filter(f => IMAGE[path.extname(f).toLowerCase()]).map(f => ({type: 'image', source: {type: 'base64', media_type: IMAGE[path.extname(f).toLowerCase()], data: fs.readFileSync(f).toString('base64')}}));
-      let about = ''; try { about = hint(t); } catch (e) { console.log('skills:', e.message); }
-      said = false; emit({state: 'busy'}); write({type: 'user', ...(id ? {uuid: id} : {}), message: {role: 'user', content: pictures.length ? [...pictures, {type: 'text', text: t + names + about}] : t + names + about}});
+      let about = ''; try { about = hint(t, own); } catch (e) { console.log('skills:', e.message); }
+      said = false; emit({state: 'busy'}); const send = () => write({type: 'user', ...(id ? {uuid: id} : {}), message: {role: 'user', content: pictures.length ? [...pictures, {type: 'text', text: t + names + about}] : t + names + about}});
+      if (mine() === known) send(); else { const turn = held = {}; fresh().then(() => { if (held === turn) { held = null; send(); } }); }
     },
-    stop() { write({type: 'control_request', request_id: `stop${++n}`, request: {subtype: 'interrupt'}}); },
+    stop() { if (held) { held = null; return emit({state: 'waiting'}); } write({type: 'control_request', request_id: `stop${++n}`, request: {subtype: 'interrupt'}}); },
     close() { p.stdin.end(); setTimeout(() => { if (p.exitCode === null) p.kill(); }, 4000); return gone; },
     option(name, v) {                    // changed while the session is open
       const r = {model: {subtype: 'set_model', model: v || 'default'}, effort: {subtype: 'apply_flag_settings', settings: {effortLevel: v || null}}, mode: {subtype: 'set_permission_mode', mode: v === 'plan' ? 'plan' : 'default'}}[name];
@@ -171,8 +176,8 @@ export default function ({settings, folder, resume, at, fork, option = () => ''}
 const run = (settings, args) => new Promise((ok, no) => execFile(settings.command, args, {timeout: 40000, cwd: os.tmpdir(), env: {...process.env, ...settings.env}}, (e, out, err) => e ? no(new Error((err || out || e.message).trim().slice(0, 300))) : ok(out)).stdin.end());
 const named = name => { if (!/^[A-Za-z0-9_][A-Za-z0-9_-]{0,39}$/.test(name || '')) throw new Error('Use letters, numbers, - and _ for the name'); return name; };
 export const calls = {
-  skills: () => skills(),
-  skill(settings, {name, on}) { turn(name, on); return {}; },          // for sessions started or reopened afterwards
+  skills: (settings, args, own) => skills(own),
+  skill(settings, {name, on}, own) { turn(name, on, own); return {}; },          // for one session, or for all that are started or reopened afterwards
   // How much of the plan's limits is used, as of the last reply on this phone. used: 0 to 1
   limits() {
     let x; try { x = JSON.parse(fs.readFileSync(LIMITS_FILE, 'utf8')); } catch { return {at: 0, rows: []}; }

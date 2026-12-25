@@ -64,6 +64,7 @@ const weight = m => (m.out ?? m.in ?? '').length + (m.fold ? (m.fold.title + (m.
 const ended = log => { for (const m of log) if (m.fold?.state === 'busy') m.fold.state = 'stopped'; return log; };
 const sessions = new Map();             // id -> {id,name,type,folder,resume,state,log,size,run}
 const historyFile = id => path.join(DATA, 'history', id + '.json');
+const ownFolder = id => path.join(DATA, 'own', id);          // what a plugin keeps for one session
 for (const s of readJson(SESSIONS_FILE, [])) {
   const log = ended(readJson(historyFile(s.id), []));
   sessions.set(s.id, {...s, state: 'closed', log, size: log.reduce((n, m) => n + weight(m), 0)});
@@ -77,7 +78,7 @@ setInterval(flush, 2000);
 const screens = new Set();
 const send = m => { const line = JSON.stringify(m) + '\n'; for (const r of screens) r.write(line); };
 const view = ({id, name, type, folder, state, options}) => ({id, name, type, folder, state, options: options || {}});
-const COMMANDS_FILE = path.join(DATA, 'commands.json'), commands = readJson(COMMANDS_FILE, {});                    // per session type: what can be typed as a command, as its plugin last reported
+const COMMANDS_FILE = path.join(DATA, 'commands.json'), commands = readJson(COMMANDS_FILE, {});                    // per session, and per session type for a new one: what can be typed as a command, as its plugin last reported
 
 function record(s, m) {
   const last = s.log.at(-1);
@@ -117,13 +118,13 @@ function open(s) {
     if (m.out) record(s, m.choices ? {out: m.out, choices: m.choices} : {out: m.out});
     if (m.at) { s.at = m.at; if (s.from) { s.from = undefined; } saveSessions(); }      // a place in the conversation to come back to
     if (m.set) choose(s, m.set, m.until === 'close');
-    if (m.commands) { commands[s.type] = m.commands; fs.writeFileSync(COMMANDS_FILE, JSON.stringify(commands)); send({commands: {[s.type]: m.commands}}); }
+    if (m.commands) { commands[s.type] = commands[s.id] = m.commands; fs.writeFileSync(COMMANDS_FILE, JSON.stringify(commands)); send({commands: {[s.type]: m.commands, [s.id]: m.commands}}); }
     if (m.fold) record(s, {fold: m.fold});
     if (m.state) setState(s, m.state);
     if (m.closed !== undefined) { s.run = null; for (const x of s.log) if (x.fold?.state === 'busy') record(s, {fold: {...x.fold, state: 'stopped'}}); if (m.closed) { record(s, {out: `\n[closed: ${m.closed}]\n`}); if (s.state === 'busy') attention(s, 'Closed: ' + m.closed); } forget(s); setState(s, 'closed'); }
   };
   setState(s, 'waiting');
-  try { run.io = plugins[type.plugin].start({settings: type.settings || {}, option: id => s.options?.[id] ?? settings.options[type.name]?.[id], at: s.from?.at, fork: s.from?.fork, folder: s.folder || undefined, resume: s.resume}, emit); }
+  try { run.io = plugins[type.plugin].start({settings: type.settings || {}, option: id => s.options?.[id] ?? settings.options[type.name]?.[id], at: s.from?.at, fork: s.from?.fork, folder: s.folder || undefined, own: ownFolder(s.id), resume: s.resume}, emit); }
   catch (e) { emit({closed: e.message}); }
 }
 
@@ -187,6 +188,7 @@ async function back(s, m) {
     const log = ended(JSON.parse(JSON.stringify(s.log.slice(0, i))));
     const n = {id: randomBytes(4).toString('hex'), name: (s.name + ' copy').slice(0, 60), type: s.type, folder: s.folder, options: {...s.options}, state: 'closed', log, size: log.reduce((x, y) => x + weight(y), 0), resume, at, from};
     for (const id of s.temporary || []) delete n.options[id];
+    if (fs.existsSync(ownFolder(s.id))) fs.cpSync(ownFolder(s.id), ownFolder(n.id), {recursive: true, verbatimSymlinks: true});
     sessions.set(n.id, n); dirty.add(n.id); saveSessions(); send({add: view(n)}); send({reset: {...view(n), log: n.log}}); return {id: n.id, text: e?.in};
   }
   if (m.files) { open(s); if (!s.run?.io?.rewind) throw new Error('This session cannot restore files'); note = await s.run.io.rewind(m.entry); }
@@ -203,7 +205,7 @@ async function command(m) {
   }
   if (m.settings) { change(m.settings); return {}; }
   if (m.attention) { attention({name: 'Cloud Code', id: ''}, 'This is how it looks and sounds.'); return {}; }
-  if (m.call && m.type) { const f = pluginOf(m.type)?.calls; if (!f || !Object.hasOwn(f, m.call)) throw new Error('Not available'); const answer = await f[m.call](types.find(t => t.name === m.type).settings || {}, m.args || {}); if (m.call === 'refresh') redraw(); return {answer}; }
+  if (m.call && m.type) { const f = pluginOf(m.type)?.calls; if (!f || !Object.hasOwn(f, m.call)) throw new Error('Not available'); if (m.s && !sessions.has(m.s)) throw new Error('No such session'); const answer = await f[m.call](types.find(t => t.name === m.type).settings || {}, m.args || {}, m.s && ownFolder(m.s)); if (m.call === 'refresh') redraw(); return {answer}; }
   if (Array.isArray(m.order)) {         // ids in the wanted order; any not named keep their place at the end
     const now = [...sessions.values()], at = s => { const i = m.order.indexOf(s.id); return i < 0 ? Infinity : i; };
     now.sort((a, b) => at(a) === at(b) ? 0 : at(a) - at(b)); sessions.clear(); for (const s of now) sessions.set(s.id, s);
@@ -228,7 +230,7 @@ async function command(m) {
   else if (m.do === 'close') s.run?.io?.close();
   else if (m.do === 'remove') {
     const io = s.run?.io; s.run = null; io?.close();
-    sessions.delete(s.id); dirty.delete(s.id); saveSessions(); fs.rmSync(historyFile(s.id), {force: true}); send({remove: s.id});
+    sessions.delete(s.id); dirty.delete(s.id); saveSessions(); fs.rmSync(historyFile(s.id), {force: true}); fs.rmSync(ownFolder(s.id), {force: true, recursive: true}); delete commands[s.id]; send({remove: s.id});
   } else throw new Error('Unknown command');
   return {};
 }

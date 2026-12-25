@@ -243,7 +243,7 @@ static UIMenu *SessionMenu(UIViewController *v, NSDictionary *s) {
     BOOL closed = [s[@"state"] isEqual:@"closed"]; NSString *sid = s[@"id"]; __weak UIViewController *w = v;
     UIAction *(^item)(NSString *, NSString *, void (^)(UIViewController *)) = ^(NSString *t, NSString *i, void (^f)(UIViewController *)) { return [UIAction actionWithTitle:t image:[UIImage systemImageNamed:i] identifier:nil handler:^(UIAction *a) { if (w) f(w); }]; };
     UIAction *del = item(@"Delete", @"trash", ^(UIViewController *x) { AskDelete(x, s); }); del.attributes = UIMenuElementAttributesDestructive;
-    return [UIMenu menuWithTitle:[s[@"folder"] stringByReplacingOccurrencesOfString:@"/var/jb/var/mobile" withString:@"~"] ?: @"" children:@[[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[item(@"All changes", @"plus.forwardslash.minus", ^(UIViewController *x) { ShowPage(x, @"changes", sid); }), item(@"Usage", @"chart.bar", ^(UIViewController *x) { ShowPage(x, @"usage", sid); }), item(@"Connectors", @"link", ^(UIViewController *x) { ShowPage(x, @"connectors", sid); }),
+    return [UIMenu menuWithTitle:[s[@"folder"] stringByReplacingOccurrencesOfString:@"/var/jb/var/mobile" withString:@"~"] ?: @"" children:@[[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[item(@"All changes", @"plus.forwardslash.minus", ^(UIViewController *x) { ShowPage(x, @"changes", sid); }), item(@"Usage", @"chart.bar", ^(UIViewController *x) { ShowPage(x, @"usage", sid); }), item(@"Skills", @"wand.and.stars", ^(UIViewController *x) { ShowPage(x, @"skills", sid); }), item(@"Connectors", @"link", ^(UIViewController *x) { ShowPage(x, @"connectors", sid); }),
             item(@"Copy into new session", @"arrow.triangle.branch", ^(UIViewController *x) { [Core.it post:@{@"s": sid, @"back": @{@"fork": @YES}} done:^(NSDictionary *j, NSString *p) { if (p) return Problem(x, p); ShowPage(x, @"open", j[@"id"]); }]; }), item(@"Share conversation", @"square.and.arrow.up", ^(UIViewController *x) { ShowPage(x, @"share", sid); })]],
         item(@"Rename", @"pencil", ^(UIViewController *x) { AskName(x, s); }),
         closed ? item(@"Reopen", @"play", ^(UIViewController *x) { Do(x, @{@"s": sid, @"do": @"open"}); }) : item(@"Close session", @"xmark", ^(UIViewController *x) { Do(x, @{@"s": sid, @"do": @"close"}); }), del]];
@@ -572,7 +572,7 @@ static NSNumber *LogSize(NSDictionary *s) { NSUInteger n = 0; for (NSDictionary 
 - (void)suggest {
     NSRange r = [self token]; NSUInteger ask = ++_asked; if (r.location == NSNotFound) return [self hints:@[]]; NSString *t = [_input.text substringWithRange:r], *q = [t substringFromIndex:1].lowercaseString; __weak Chat *me = self;
     if ([t hasPrefix:@"/"]) {
-        NSMutableArray *a = [NSMutableArray new], *b = [NSMutableArray new]; for (NSDictionary *c in Core.it.commands[self.session[@"type"]]) { NSString *n = [c[@"name"] lowercaseString]; NSArray *row = @[[@"/" stringByAppendingString:c[@"name"]], [c[@"hint"] length] ? [NSString stringWithFormat:@"%@  %@", c[@"hint"], c[@"about"]] : c[@"about"]]; if (!q.length || [n hasPrefix:q]) [a addObject:row]; else if ([n containsString:q]) [b addObject:row]; }
+        NSMutableArray *a = [NSMutableArray new], *b = [NSMutableArray new]; for (NSDictionary *c in Core.it.commands[self.sid] ?: Core.it.commands[self.session[@"type"]]) { NSString *n = [c[@"name"] lowercaseString]; NSArray *row = @[[@"/" stringByAppendingString:c[@"name"]], [c[@"hint"] length] ? [NSString stringWithFormat:@"%@  %@", c[@"hint"], c[@"about"]] : c[@"about"]]; if (!q.length || [n hasPrefix:q]) [a addObject:row]; else if ([n containsString:q]) [b addObject:row]; }
         return [self hints:[a arrayByAddingObjectsFromArray:b]];
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 7), dispatch_get_main_queue(), ^{
@@ -731,7 +731,7 @@ static UIViewController *SettingsPage(void) {
                 [rows addObject:R(q[@"name"], NameOf(q[@"choices"], now()), q[@"icon"] ?: @"slider.horizontal.3", ^(BOOL on) { Choose(w, q[@"name"], q[@"note"], q[@"choices"], now, ^(id v) { SetCore(w, @{@"options": @{type: @{oid: v}}}); }); })];
             }
             if (rows.count) [o addObject:@[t[@"name"], @"For new sessions, and open ones where you chose nothing else.", rows]]; NSMutableArray *more = [NSMutableArray new];
-            if ([t[@"places"] containsObject:@"skills"]) [more addObject:R(@"Skills", @"", @"wand.and.stars", ^(BOOL on) { [w.navigationController pushViewController:SkillsPage() animated:YES]; })];
+            if ([t[@"places"] containsObject:@"skills"]) [more addObject:R(@"Skills", @"", @"wand.and.stars", ^(BOOL on) { [w.navigationController pushViewController:SkillsPage(nil) animated:YES]; })];
             if ([t[@"calls"] containsObject:@"connectors"]) [more addObject:R(@"Connectors", @"", @"link", ^(BOOL on) { [w.navigationController pushViewController:ConnectorsPage(nil) animated:YES]; })];
             if ([t[@"places"] containsObject:@"memory"]) [more addObject:R(@"Memory", @"", @"brain", ^(BOOL on) { [w.navigationController pushViewController:MemoryPage() animated:YES]; })];
             if (more.count) { NSString *type = t[@"name"]; [more addObject:R(@"Usage", @"", @"chart.bar", ^(BOOL on) { NSString *sid = nil; for (NSDictionary *x in Core.it.sessions) if ([x[@"type"] isEqual:type] && ![x[@"state"] isEqual:@"closed"]) sid = x[@"id"]; [w.navigationController pushViewController:UsagePage(sid) animated:YES]; })]; [o addObject:@[@"", @"", more]]; }
@@ -858,7 +858,7 @@ static void ShowPage(UIViewController *v, NSString *page, NSString *sid) {
     else if ([page isEqual:@"share"]) { NSURL *u = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:[[s[@"name"] stringByReplacingOccurrencesOfString:@"/" withString:@"-"] stringByAppendingString:@".md"]]; [WholeText(s) writeToURL:u atomically:YES encoding:NSUTF8StringEncoding error:nil]; Share(v, @[u]); }
     else if ([page isEqual:@"files"]) { Files *f = [Files new]; f.where = @{@"s": sid}; f.path = @""; Sheet(v, f); }
     else if ([page isEqual:@"changes"]) { Changes *c = [[Changes alloc] initWithStyle:UITableViewStylePlain]; c.sid = sid; Sheet(v, c); }
-    else Sheet(v, [page isEqual:@"usage"] ? UsagePage(sid) : [page isEqual:@"skills"] ? SkillsPage() : [page isEqual:@"memory"] ? MemoryPage() : ConnectorsPage(sid));
+    else Sheet(v, [page isEqual:@"usage"] ? UsagePage(sid) : [page isEqual:@"skills"] ? SkillsPage(sid) : [page isEqual:@"memory"] ? MemoryPage() : ConnectorsPage(sid));
 }
 
 @interface HCApp : UIResponder <UIApplicationDelegate, UNUserNotificationCenterDelegate>

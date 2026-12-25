@@ -80,24 +80,25 @@ static NSString *SkillName(NSString *t) { NSString *n = [[t.lowercaseString stri
 - (void)updateSearchResultsForSearchController:(UISearchController *)c { NSString *t = [c.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]; if ([t isEqual:self.text]) return; self.text = t; [self.page again]; }
 - (BOOL)fits:(NSString *)t { for (NSString *w in [self.text componentsSeparatedByString:@" "]) if (w.length && ![t localizedStandardContainsString:w]) return NO; return YES; }       // every word, in any order
 @end
-static UIViewController *SkillsPage(void) {
-    NSString *type = TypeWith(@"places", @"skills"); NSDictionary *at = @{@"t": type ?: @"", @"place": @"skills"}, *off = @{@"t": type ?: @"", @"place": @"skills-off"}; __block NSArray *all = nil; __block NSString *bad = nil;
+static UIViewController *SkillsPage(NSString *sid) {           // of one session, or without one: those for all sessions
+    NSString *type = TypeWith(@"places", @"skills"); if (sid && ![[Core.it find:sid][@"type"] isEqual:type]) type = nil; NSDictionary *who = sid ? @{@"s": sid} : @{}; NSDictionary *at = @{@"t": type ?: @"", @"place": @"skills"}, *off = @{@"t": type ?: @"", @"place": @"skills-off"}; __block NSArray *all = nil; __block NSString *bad = nil;
     Page *p = NewPage(@"Skills", nil); __weak Page *w = p; __block void (^load)(void);
     Finder *finder = [Finder new]; finder.page = p; finder.text = @""; UISearchController *find = [[UISearchController alloc] initWithSearchResultsController:nil]; find.searchResultsUpdater = finder; find.obscuresBackgroundDuringPresentation = NO; find.searchBar.placeholder = @"Search skills"; p.navigationItem.searchController = find; p.navigationItem.hidesSearchBarWhenScrolling = NO; p.definesPresentationContext = YES;
     void (^open)(NSString *, NSString *, BOOL) = ^(NSString *n, NSString *text, BOOL on) { Viewer *v = [Viewer new]; v.where = on ? at : off; v.path = [n stringByAppendingPathComponent:@"SKILL.md"]; v.fresh = text; v.title = n; [w.navigationController pushViewController:v animated:YES]; };
     p.build = ^(Page *x) {
-        NSMutableArray *yes = [NSMutableArray new], *no = [NSMutableArray new]; int onAll = 0, offAll = 0;
+        NSMutableArray *yes = [NSMutableArray new], *no = [NSMutableArray new], *common = [NSMutableArray new]; int onAll = 0, offAll = 0, commonAll = 0;
         for (NSDictionary *k in all) {
-            NSString *n = k[@"name"]; BOOL on = [k[@"on"] boolValue]; if (on) onAll++; else offAll++; if (![finder fits:[NSString stringWithFormat:@"%@ %@", n, k[@"about"]]]) continue;
-            Row *r = S(n, nil, on, ^(BOOL want) { [Core.it post:@{@"type": type, @"call": @"skill", @"args": @{@"name": n, @"on": @(want)}} done:^(NSDictionary *j, NSString *e) { if (e) Alert(w, @"Not changed", e); load(); }]; });
-            r.sub = k[@"about"]; r.open = ^{ open(n, nil, on); }; r.del = ^{ [Core.it files:@"DELETE" where:on ? at : off path:n body:nil done:^(NSData *d, NSString *e) { if (e) Alert(w, @"Not deleted", e); load(); }]; }; [on ? yes : no addObject:r];
+            NSString *n = k[@"name"]; BOOL on = [k[@"on"] boolValue], every = sid ? [k[@"all"] boolValue] : on; if (sid && every) commonAll++; else if (on) onAll++; else offAll++; if (![finder fits:[NSString stringWithFormat:@"%@ %@", n, k[@"about"]]]) continue;
+            Row *r = sid && every ? R(n, nil, nil, nil) : S(n, nil, on, ^(BOOL want) { NSMutableDictionary *m = [who mutableCopy]; [m addEntriesFromDictionary:@{@"type": type, @"call": @"skill", @"args": @{@"name": n, @"on": @(want)}}]; [Core.it post:m done:^(NSDictionary *j, NSString *e) { if (e) Alert(w, @"Not changed", e); load(); }]; });
+            r.sub = k[@"about"]; r.open = ^{ open(n, nil, every); }; if (!sid) r.del = ^{ [Core.it files:@"DELETE" where:on ? at : off path:n body:nil done:^(NSData *d, NSString *e) { if (e) Alert(w, @"Not deleted", e); load(); }]; }; [sid && every ? common : on ? yes : no addObject:r];
         }
-        NSString *info = @"A skill teaches Claude how to do something. Claude uses it by itself when it fits, or type / and its name. Changes work in sessions started or reopened afterwards.\n\nSkills for one project only go in its folder .claude/skills. You can also ask Claude to write a skill for you.";
+        NSString *info = @"A skill teaches Claude how to do something. Claude uses it by itself when it fits, or type / and its name. Skills that are on here work in all sessions, once started or reopened.\n\nTo use a skill in one session only, leave it off here and turn it on in that session's menu, under Skills. You can also ask Claude to write a skill for you.";
         if (bad || !all) return @[@[@"", bad ?: @"Loading…", @[]]]; NSString *(^head)(NSString *, NSUInteger, int) = ^(NSString *t, NSUInteger shown, int n) { return finder.text.length ? [NSString stringWithFormat:@"%@ (%lu of %d)", t, (unsigned long)shown, n] : [NSString stringWithFormat:@"%@ (%d)", t, n]; };
-        NSString *brief = @"Claude uses the skills that are on when they fit, or type / and the name. Changes work in sessions started or reopened afterwards.";
+        NSString *brief = @"Skills that are on here work in all sessions, once started or reopened. For one session only, use Skills in that session's menu.";
+        if (sid) return @[@[head(@"On in this session", yes.count, onAll), finder.text.length ? @"" : @"Claude uses these when they fit, or type / and the name. A change works from your next message.", yes], @[common.count ? head(@"On in all sessions", common.count, commonAll) : @"", common.count && !finder.text.length ? @"Change these in Settings, Skills." : @"", common], @[head(@"Off", no.count, offAll), @"", no]];
         return offAll ? @[@[head(@"On", yes.count, onAll), finder.text.length ? @"" : brief, yes], @[head(@"Off", no.count, offAll), @"", no]] : @[@[finder.text.length ? head(@"On", yes.count, onAll) : @"", info, yes]];
     };
-    load = ^{ [Core.it post:@{@"type": type, @"call": @"skills"} done:^(NSDictionary *j, NSString *e) { bad = e; all = j[@"answer"]; [w again]; }]; };
+    load = ^{ NSMutableDictionary *m = [who mutableCopy]; [m addEntriesFromDictionary:@{@"type": type, @"call": @"skills"}]; [Core.it post:m done:^(NSDictionary *j, NSString *e) { bad = e; all = j[@"answer"]; [w again]; }]; };
     p.appear = ^{ (void)finder; load(); };
     static Importer *imp; imp = [Importer new]; imp.got = ^(NSURL *u) {
         NSString *t = [NSString stringWithContentsOfURL:u encoding:NSUTF8StringEncoding error:nil], *n = SkillName(Front(t ?: @"", @"name") ?: u.lastPathComponent.stringByDeletingPathExtension); if (!t.length || !n.length) return Alert(w, @"Not added", @"Choose a SKILL.md text file.");
@@ -105,7 +106,7 @@ static UIViewController *SkillsPage(void) {
     UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"plus"] menu:[UIMenu menuWithChildren:@[
         [UIAction actionWithTitle:@"New skill" image:[UIImage systemImageNamed:@"square.and.pencil"] identifier:nil handler:^(UIAction *a) { Ask(w, @"New skill", @"What is it called?", @[@[@"For example: weekly report", @""]], @"Next", ^(NSArray<NSString *> *v) { NSString *n = SkillName(v[0]); if (n.length) open(n, [NSString stringWithFormat:@"---\nname: %@\ndescription: What it does, and when Claude should use it.\n---\n\nWrite the steps here.\n", n], YES); }); }],
         [UIAction actionWithTitle:@"Import SKILL.md" image:[UIImage systemImageNamed:@"square.and.arrow.down"] identifier:nil handler:^(UIAction *a) { UIDocumentPickerViewController *c = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeText, UTTypeData] asCopy:YES]; c.delegate = imp; [w presentViewController:c animated:YES completion:nil]; }]]]];
-    add.accessibilityLabel = @"Add skill"; add.enabled = type != nil; p.navigationItem.rightBarButtonItem = add; if (!type) { all = @[]; bad = @"No session type here uses skills."; p.appear = nil; }
+    add.accessibilityLabel = @"Add skill"; add.enabled = type != nil; if (!sid) p.navigationItem.rightBarButtonItem = add; if (!type) { all = @[]; bad = sid ? @"This session does not use skills." : @"No session type here uses skills."; p.appear = nil; }
     return p;
 }
 static UIViewController *MemoryPage(void) { Viewer *v = [Viewer new]; v.where = @{@"t": TypeWith(@"places", @"memory") ?: @"", @"place": @"memory"}; v.path = @"CLAUDE.md"; v.title = @"Memory"; v.fresh = @""; v.ghost = @"What Claude should always know, in every session. For example: Keep answers short."; return v; }

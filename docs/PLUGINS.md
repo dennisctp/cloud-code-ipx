@@ -10,7 +10,8 @@ A plugin connects one kind of program to input and output. The app and the core 
 
 ```js
 // option('id'): what the user chose. at, fork: continue from this place, as a separate copy or not
-export default function ({settings, folder, resume, at, fork, option}, emit) {
+// own: path of a folder for what the plugin keeps for this session; it is copied and removed together with the session. Make it when needed
+export default function ({settings, folder, own, resume, at, fork, option}, emit) {
   // start the program here
   return {
     in(text, files, id) {},   // input from the user; files: full paths of attached files; id: name of this message
@@ -22,7 +23,7 @@ export default function ({settings, folder, resume, at, fork, option}, emit) {
     async rewind(id) {},           // put files back as they were before message id
   };
 }
-export const calls = {};            // optional: questions that need no open session, (settings, args) => answer. limits and refresh feed the usage widget
+export const calls = {};            // optional: questions that need no open session, (settings, args, own) => answer. own only when asked for one session. limits and refresh feed the usage widget
 ```
 
 `emit` sends something back:
@@ -55,7 +56,7 @@ Output is plain text. Full-screen terminal programs such as `vim` do not display
 
 One address, `http://127.0.0.1:8790/io`, with the header `Authorization: Bearer <data/token>`. `GET` streams one JSON message per line: first everything so far, then changes. `POST` sends one:
 
-`{"new": {"type", "name", "folder"}}` · `{"s": id, "in": "text"}` · `{"s": id, "do": "open" | "stop" | "close" | "remove"}` · `{"s": id, "name": "new name"}` · `{"order": [ids]}` · `{"s": id, "set": {option: value}}` · `{"s": id, "back": {"entry", "files", "fork"}}` · `{"s": id, "call": name, "args"}` · `{"type", "call": name, "args"}`
+`{"new": {"type", "name", "folder"}}` · `{"s": id, "in": "text"}` · `{"s": id, "do": "open" | "stop" | "close" | "remove"}` · `{"s": id, "name": "new name"}` · `{"order": [ids]}` · `{"s": id, "set": {option: value}}` · `{"s": id, "back": {"entry", "files", "fork"}}` · `{"s": id, "call": name, "args"}` · `{"type", "call": name, "args", "s"}` (`s` is optional: ask it for one session, without opening it)
 
 Project files: `/files?s=<id>&p=<path>` with `GET` (list or read), `POST` (add), `PUT` (replace) and `DELETE`; `find=<text>` searches names. `t=<type>&place=<name>` instead of `s` opens one of the plugin's `places`. `/sessions` lists names and states. Settings: `{"settings": {…}}`.
 
