@@ -10,7 +10,7 @@ const live = {}; let first; const begun = new Promise(r => { first = r; });
   else if (m.s && live[m.s]) { const s = live[m.s]; if (m.state) s.state = m.state; else if (m.options) s.options = m.options; else if (m.fold) { const i = s.log.findIndex(y => y.fold?.id === m.fold.id); if (i < 0) s.log.push(m); else s.log[i] = m; } else if (!m.name) s.log.push(m); } } } })();
 const until = async (f, what, s = 60) => { for (let i = 0; i < s * 5; i++) { if (f()) return; await new Promise(r => setTimeout(r, 200)); } throw new Error('waited too long: ' + what + ' | ' + Object.values(live).filter(s => s.name?.startsWith('t ')).map(s => s.name + ' ' + s.state + ' ' + JSON.stringify(s.log?.at(-1))).join(' | ').slice(0, 900)); };
 const made = [], start = async (name, options) => { const {id} = await post({new: {type: T, name, options: {model: 'haiku', ...options}}}); made.push(id); await until(() => live[id], 'session'); return id; };
-const say = async (id, t) => { const n = live[id].log.length; await post({s: id, in: t}); await until(() => live[id].log.length > n + 1 && live[id].state === 'waiting', 'answer to: ' + t.slice(0, 30), 25); await new Promise(r => setTimeout(r, 200)); return live[id].log.slice(n + 1).map(m => m.out || '').join(''); };
+const say = async (id, t) => { const n = live[id].log.length; await post({s: id, in: t}); await until(() => live[id].log.length > n + 1 && ['waiting', 'background'].includes(live[id].state), 'answer to: ' + t.slice(0, 30), 25); await new Promise(r => setTimeout(r, 200)); return live[id].log.slice(n + 1).map(m => m.out || '').join(''); };
 const check = (ok, what) => { if (!ok) throw new Error(what); };
 const at = (id, f) => path.join(live[id].folder, f), tests = {
   async 'plan mode'() {
@@ -35,6 +35,25 @@ const at = (id, f) => path.join(live[id].folder, f), tests = {
     await post({s: id, set: {model: 'sonnet', effort: 'low'}}); await post({s: id, set: {model: 'nonsense', bad: '1'}}); await until(() => live[id].options.model === 'sonnet' && live[id].options.effort === 'low' && !live[id].options.bad, 'options', 5);
     const l = (await post({type: T, call: 'refresh'})).answer; check(l.rows[0]?.id === '5h' && l.rows.some(r => r.id === '7d') && l.rows.every(r => r.used >= 0 && r.resets > 1e9), 'limits: ' + JSON.stringify(l)); console.log('limits', JSON.stringify(l));
     const u = (await post({s: id, call: 'usage'})).answer; check(u.length === 2 && u[0][2][0][0] === 'Used', 'usage'); await post({s: id, call: 'nothing'}).then(() => check(false, 'unknown call accepted'), () => {});
+  },
+  async 'background task'() {
+    const id = await start('t alone', {mode: 'all'}), is = (x, s) => until(() => live[id].state === x, x, s); await post({s: id, in: 'With the Bash tool and run_in_background true, run exactly: sleep 14; echo done. Then reply only: started. When you are told that it ended, reply only: ended.'});
+    await is('busy', 5); await is('background', 25); await is('busy', 40); await is('waiting', 25); check(/ended/i.test(live[id].log.map(m => m.out || '').join('')), 'no reply after the background task');
+  },
+  async 'normal and stopped tasks'() {
+    const id = await start('t halt', {mode: 'all'}), is = (x, s) => until(() => live[id].state === x, x, s), ask = async t => { await post({s: id, in: t}); await is('busy', 5); };
+    await ask('With the Bash tool, not in the background, run exactly: sleep 6; echo done. Then reply only: ok.'); await until(() => live[id].state !== 'busy', 'reply', 30); check(live[id].state === 'waiting', 'a normal task counts as background');
+    await ask('With the Bash tool and run_in_background true, run exactly: sleep 300. Then reply only: started.'); await is('background', 25); await ask('Stop that background task with the TaskStop tool. Then reply only: stopped.'); await is('waiting', 30);
+    await ask('With the Bash tool, not in the background, run exactly: for i in 1 2 3 4 5 6 7 8; do echo $i; sleep 5; done'); await until(() => live[id].log.some(m => m.fold?.state === 'busy'), 'command', 20); await post({s: id, do: 'stop'}); await is('waiting', 12);
+  },
+  async 'delete leaves nothing'() {
+    const home = path.join(process.env.HOME, '.claude'), temp = `/tmp/claude-${process.getuid()}`, saved = id => JSON.parse(fs.readFileSync(path.join(path.dirname(tokenFile), 'sessions.json'), 'utf8')).find(s => s.id === id);
+    const left = ids => ['projects', 'file-history', 'session-env', 'tasks'].map(d => path.join(home, d)).concat(temp).flatMap(d => fs.existsSync(d) ? fs.readdirSync(d, {recursive: true}).map(f => path.join(d, f)) : []).filter(f => ids.some(i => f.includes(i)));
+    const lone = () => { const has = new Set(fs.readdirSync(path.join(home, 'projects'), {recursive: true}).map(f => path.basename(f))), h = path.join(home, 'file-history'); return fs.readdirSync(h).filter(i => !has.has(i + '.jsonl') && fs.readdirSync(path.join(h, i)).length); }, before = lone();
+    const id = await start('t gone', {mode: 'edits'}); await say(id, 'With the Write tool, create g.txt containing only ok.'); await say(id, '/clear'); await post({s: id, do: 'close'}); await until(() => live[id].state === 'closed', 'close'); await say(id, 'Say only: one');
+    const e = live[id].log.filter(m => m.id).at(-1), copy = await post({s: id, back: {entry: e.id, fork: true}}); made.push(copy.id); await until(() => live[copy.id], 'copy');
+    const ids = saved(id).chats; check(ids.length && left(ids).length, 'chats not kept track of: ' + ids); await post({s: id, do: 'remove'}); await new Promise(r => setTimeout(r, 6000)); check(left(ids).length, 'removed what the copy still needs');
+    const all = [...new Set([...ids, ...saved(copy.id).chats])]; await post({s: copy.id, do: 'remove'}); await until(() => !left(all).length, 'files to go: ' + left(all), 10); await until(() => !lone().some(i => !before.includes(i)), 'copies of edits to go', 5); check(fs.existsSync(at(id, 'g.txt')), 'project folder was touched'); check(!fs.readdirSync(path.join(home, 'projects')).some(d => d.endsWith('t-gone')), 'an empty folder stayed');
   },
   async connectors() {
     const c = (call, args) => post({type: T, call, args}).then(r => r.answer), name = 'cc-check'; await c('remove', {name}).catch(() => {});

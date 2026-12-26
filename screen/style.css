@@ -17,6 +17,7 @@ nav b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space
 nav small { grid-column: 2; color: var(--dim); }
 nav i { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--dim); }
 nav .waiting i { background: var(--accent); border-color: var(--accent); }
+nav .background i { background: #0a84ff; border-color: #0a84ff; }
 nav .busy i { background: var(--warn); border-color: var(--warn); }
 #link { margin: 0; font-size: 13px; color: var(--dim); }
 main { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; min-height: 0; }

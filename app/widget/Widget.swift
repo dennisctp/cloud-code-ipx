@@ -1,12 +1,13 @@
 // The home screen widget: the first sessions with what each one is doing, and how much of the plan's limits is used.
-// A tap on a session opens it, a tap on the bars opens the Usage page.
+// A tap on a session opens it, a tap on the bars opens the Usage page. The round arrow asks for new numbers: widgets of iOS 16
+// can only open their app, so the app opens for a moment and goes back, or not at all with app/homescreen. The small widget has room for one link only, so no arrow.
 import SwiftUI
 import WidgetKit
 
 struct Session: Decodable, Identifiable { let id: String, name: String, state: String }
 struct Limit: Decodable, Identifiable { let id: String, name: String, used: Double, resets: Double }
-struct Limits: Decodable { let at: Double, rows: [Limit] }
-struct Entry: TimelineEntry { var date: Date; var sessions: [Session] = []; var limits: [Limit] = []; var at = 0.0; var problem: String? = nil }
+struct Limits: Decodable { let at: Double, rows: [Limit], refreshing: Bool? }
+struct Entry: TimelineEntry { var date: Date; var sessions: [Session] = []; var limits: [Limit] = []; var at = 0.0; var refreshing = false; var problem: String? = nil }
 
 let data = "/var/jb/var/mobile/cloud-code-ipx/data"
 func ask<T: Decodable>(_ what: String, tries: Int = 5) async -> T? {
@@ -22,7 +23,7 @@ func ask<T: Decodable>(_ what: String, tries: Int = 5) async -> T? {
 struct Provider: TimelineProvider {
     func load() async -> Entry {
         guard let s: [Session] = await ask("sessions") else { return Entry(date: Date(), problem: "Not running") }
-        let l: Limits? = await ask("limits", tries: 1); return Entry(date: Date(), sessions: s, limits: Array((l?.rows ?? []).prefix(2)), at: l?.at ?? 0)
+        let l: Limits? = await ask("limits", tries: 1); return Entry(date: Date(), sessions: s, limits: Array((l?.rows ?? []).prefix(2)), at: l?.at ?? 0, refreshing: l?.refreshing ?? false)
     }
     func placeholder(in c: Context) -> Entry { Entry(date: Date(), sessions: [Session(id: "", name: "Session", state: "waiting")], limits: [Limit(id: "5h", name: "", used: 0.3, resets: 0), Limit(id: "7d", name: "", used: 0.1, resets: 0)]) }
     func getSnapshot(in c: Context, completion: @escaping (Entry) -> Void) { Task { completion(await load()) } }
@@ -39,7 +40,7 @@ struct Face: View {
     @Environment(\.widgetFamily) var family
     var small: Bool { family == .systemSmall }
     var large: Bool { family == .systemLarge }
-    func look(_ s: String) -> (String, Color) { s == "busy" ? ("Working…", .orange) : s == "waiting" ? ("Ready", .green) : ("Closed", .gray) }
+    func look(_ s: String) -> (String, Color) { s == "busy" ? ("Working…", .orange) : s == "background" ? ("Background task", .blue) : s == "waiting" ? ("Ready", .green) : ("Closed", .gray) }
     func when(_ t: Double) -> String { let d = Date(timeIntervalSince1970: t), f = DateFormatter(); f.setLocalizedDateFormatFromTemplate(Calendar.current.isDate(d, inSameDayAs: entry.date) ? "jmm" : "EEEjmm"); return f.string(from: d) }
 
     func session(_ s: Session) -> some View {
@@ -66,7 +67,10 @@ struct Face: View {
             VStack(alignment: .leading, spacing: small ? 6 : 8) { ForEach(entry.limits) { bar($0) } }.foregroundColor(.primary)
         }
     }
-    var title: some View { HStack { Text("Cloud Code").font(.caption).bold().foregroundColor(.secondary); Spacer(); Link(destination: URL(string: "cloudcode://new")!) { Image(systemName: "plus.circle.fill").foregroundColor(Color(red: 0.1, green: 0.42, blue: 0.3)) } } }
+    var asOf: String { entry.refreshing ? "Updating…" : "As of " + when(entry.at) }
+    // more: a tap this far around the icon counts too
+    func round(_ icon: String, _ link: String, _ more: CGFloat = 0) -> some View { Link(destination: URL(string: "cloudcode://" + link)!) { Image(systemName: icon).foregroundColor(Color(red: 0.1, green: 0.42, blue: 0.3)).padding(.top, more).padding(.trailing, more).padding(.bottom, more / 2).contentShape(Rectangle()) }.padding(.top, -more).padding(.trailing, -more).padding(.bottom, -more / 2) }
+    var title: some View { HStack(spacing: 12) { Text("Cloud Code").font(.caption).bold().foregroundColor(.secondary); Spacer(); round("plus.circle.fill", "new"); if large || entry.limits.isEmpty { round("arrow.clockwise.circle.fill", "refresh", 14) } } }
 
     var body: some View {
         Group {
@@ -74,12 +78,12 @@ struct Face: View {
             else if large {
                 VStack(alignment: .leading, spacing: 9) {
                     title; sessions(entry.limits.isEmpty ? 9 : 5); Spacer(minLength: 0)
-                    if !entry.limits.isEmpty { Divider(); usage; Text("As of " + when(entry.at)).font(.caption2).foregroundColor(.secondary).frame(maxWidth: .infinity, alignment: .trailing) }
+                    if !entry.limits.isEmpty { Divider(); usage; Text(asOf).font(.caption2).foregroundColor(.secondary).frame(maxWidth: .infinity, alignment: .trailing) }
                 }.padding(16)
             } else {
                 HStack(alignment: .top, spacing: 14) {
                     VStack(alignment: .leading, spacing: 8) { title; sessions(3); Spacer(minLength: 0) }.frame(maxWidth: .infinity)
-                    if !entry.limits.isEmpty { Divider(); usage.frame(maxWidth: .infinity) }
+                    if !entry.limits.isEmpty { Divider(); VStack(alignment: .leading, spacing: 4) { Link(destination: URL(string: "cloudcode://refresh")!) { HStack { Text(asOf).font(.caption2).foregroundColor(.secondary).lineLimit(1); Spacer(minLength: 2); Image(systemName: "arrow.clockwise.circle.fill").foregroundColor(Color(red: 0.1, green: 0.42, blue: 0.3)) }.padding(.top, 14).padding(.bottom, 4).padding(.trailing, 14).contentShape(Rectangle()) }.padding(.top, -14).padding(.trailing, -14); usage }.frame(maxWidth: .infinity) }
                 }.padding(14)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Color(UIColor.systemBackground)).widgetURL(URL(string: entry.sessions.first.map { "cloudcode://open?session=" + $0.id } ?? "cloudcode://open"))

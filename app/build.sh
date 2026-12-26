@@ -15,4 +15,7 @@ clang-18 -target arm64-apple-ios15.0 -isysroot "$SDK" -fobjc-arc -fapplication-e
   -framework UIKit -framework Foundation -framework UniformTypeIdentifiers
 "${LDID:-ldid}" -Sshare/entitlements.plist $S/Share
 if [ -f ../build/Widget ]; then W=$A/PlugIns/Widget.appex; mkdir -p $W; cp widget/Info.plist ../build/Widget $W/; "${LDID:-ldid}" -Swidget/entitlements.plist $W/Widget; fi       # made by widget/build.sh
+clang-18 -target arm64-apple-ios15.0 -isysroot "$SDK" -fobjc-arc -Os -Wall -dynamiclib homescreen/refresh.m -o ../build/CloudCodeRefresh.dylib -install_name @rpath/CloudCodeRefresh.dylib \
+  -fuse-ld="$LLVM/ld64.lld" -Wl,-platform_version,ios,15.0,16.5 -Wl,-arch,arm64 -Wl,-syslibroot,"$SDK" -framework UIKit -framework Foundation       # optional add-on, see homescreen/refresh.m
+"${LDID:-ldid}" -S ../build/CloudCodeRefresh.dylib; cp homescreen/CloudCodeRefresh.plist ../build/
 ls -l $A $A/PlugIns

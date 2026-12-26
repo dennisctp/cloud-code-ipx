@@ -4,7 +4,7 @@ if (location.hash.length > 1) { sessionStorage.token = location.hash.slice(1); h
 const auth = {authorization: 'Bearer ' + (sessionStorage.token || '')};
 const sessions = new Map();
 let types = [], current = sessionStorage.current || '', online = false;
-const WORDS = {waiting: 'Ready', busy: 'Working', closed: 'Closed'};
+const WORDS = {waiting: 'Ready', busy: 'Working', background: 'Background task', closed: 'Closed'};
 
 const clean = t => t.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '').replace(/\x1b[[(][0-9;?]*[ -/]*[@-~]/g, '').replace(/\r\n/g, '\n').replace(/[^\n]*\r(?!$)/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
 

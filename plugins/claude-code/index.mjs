@@ -31,6 +31,9 @@ export default function ({settings, folder, own, resume, at, fork, option = () =
   const brief = i => { const v = i?.command ?? i?.file_path ?? i?.notebook_path ?? i?.pattern ?? i?.url ?? i?.query ?? i?.description ?? JSON.stringify(i ?? {}); return tidy(String(v)).slice(0, 600); };
   const asks = [];                       // waiting questions; only the first one is shown
   let errors = '', n = 0, said = false, streamed = false, total = null, midline = false;
+  // Tasks that still run when a reply is finished: id -> the tool use that started it. idle: no reply is being written
+  const tasks = new Map(); let idle = true;
+  const rest = () => { idle = true; emit({state: tasks.size ? 'background' : 'waiting'}); };
   const out = (t, extra) => { if (!t) return; midline = !t.endsWith('\n'); emit({out: t, ...extra}); };
   const line = (t, extra) => out((midline ? '\n' : '') + t, extra);
   const respond = (a, response) => write({type: 'control_response', response: {subtype: 'success', request_id: a.id, response}});
@@ -92,6 +95,7 @@ export default function ({settings, folder, own, resume, at, fork, option = () =
     if (m.type === 'control_response') return waiting.get(m.response.request_id)?.(m.response);
     if (m.type === 'rate_limit_event') return;
     if (m.type === 'system' && m.subtype === 'compact_boundary') return line('[The conversation was summarised to make room]\n');
+    if (m.type === 'system' && (m.subtype === 'task_started' || m.subtype === 'task_notification')) { if (m.subtype === 'task_started') tasks.set(m.task_id, m.tool_use_id); else tasks.delete(m.task_id); if (idle) rest(); return; }
     if (m.type === 'system' && m.permissionMode) {          // Claude Code changed to or from plan mode by itself
       if (m.permissionMode === 'plan' && option('mode') !== 'plan') emit({set: {mode: 'plan'}});
       if (m.permissionMode !== 'plan' && option('mode') === 'plan') emit({set: {mode: ''}});
@@ -99,7 +103,7 @@ export default function ({settings, folder, own, resume, at, fork, option = () =
     if (m.type === 'stream_event') {
       if (m.parent_tool_use_id) return;  // a helper agent's own text
       const e = m.event;
-      if (e.type === 'message_start') streamed = false;
+      if (e.type === 'message_start') { streamed = idle = false; if (!asks.length) emit({state: 'busy'}); }       // also when Claude goes on by itself, as after a background task
       if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') { streamed = said = true; out(e.delta.text); }
       if (e.type === 'content_block_stop' && midline) out('\n');
     } else if (m.type === 'assistant') {
@@ -109,7 +113,7 @@ export default function ({settings, folder, own, resume, at, fork, option = () =
         else if (c.type === 'text' && !streamed && !m.parent_tool_use_id) { said = true; line(c.text + '\n'); }
       }
     } else if (m.type === 'user' && Array.isArray(m.message?.content)) {
-      for (const c of m.message.content) if (c.type === 'tool_result') finish(c, m.tool_use_result);
+      for (const c of m.message.content) if (c.type === 'tool_result') { finish(c, m.tool_use_result); const r = m.tool_use_result; if (!r?.backgroundTaskId && !r?.isAsync) for (const [id, use] of tasks) if (use === c.tool_use_id) tasks.delete(id); }
     } else if (m.type === 'control_request' && m.request.subtype === 'can_use_tool') {
       const {tool_name: tool, input} = m.request;
       asks.push({id: m.request_id, tool, input, ...(tool === 'AskUserQuestion' && input.questions?.length ? {questions: input.questions, at: 0, answers: {}} : {})});
@@ -124,7 +128,7 @@ export default function ({settings, folder, own, resume, at, fork, option = () =
       if (m.subtype === 'success' && !m.is_error && !said && m.result) line(m.result + '\n');       // the answer of a command such as /context
       if (m.subtype !== 'success' || m.is_error) line(`[${m.result || m.errors?.join('; ') || m.subtype}]\n`);
       for (const f of [...folds.values()]) fold({...f, state: 'stopped'});
-      folds.clear(); asks.length = 0; emit({state: 'waiting'});
+      folds.clear(); asks.length = 0; rest();
     }
   });
   const commands = r => emit({commands: (r.commands || []).map(c => ({name: c.name, hint: c.argumentHint || '', about: (c.description || '').slice(0, 300)}))});
@@ -155,10 +159,10 @@ export default function ({settings, folder, own, resume, at, fork, option = () =
       if (asks.length) return answer(t + names);
       const pictures = files.filter(f => IMAGE[path.extname(f).toLowerCase()]).map(f => ({type: 'image', source: {type: 'base64', media_type: IMAGE[path.extname(f).toLowerCase()], data: fs.readFileSync(f).toString('base64')}}));
       let about = ''; try { about = hint(t, own); } catch (e) { console.log('skills:', e.message); }
-      said = false; emit({state: 'busy'}); const send = () => write({type: 'user', ...(id ? {uuid: id} : {}), message: {role: 'user', content: pictures.length ? [...pictures, {type: 'text', text: t + names + about}] : t + names + about}});
+      said = idle = false; emit({state: 'busy'}); const send = () => write({type: 'user', ...(id ? {uuid: id} : {}), message: {role: 'user', content: pictures.length ? [...pictures, {type: 'text', text: t + names + about}] : t + names + about}});
       if (mine() === known) send(); else { const turn = held = {}; fresh().then(() => { if (held === turn) { held = null; send(); } }); }
     },
-    stop() { if (held) { held = null; return emit({state: 'waiting'}); } write({type: 'control_request', request_id: `stop${++n}`, request: {subtype: 'interrupt'}}); },
+    stop() { if (held) { held = null; return rest(); } write({type: 'control_request', request_id: `stop${++n}`, request: {subtype: 'interrupt'}}); },
     close() { p.stdin.end(); setTimeout(() => { if (p.exitCode === null) p.kill(); }, 4000); return gone; },
     option(name, v) {                    // changed while the session is open
       const r = {model: {subtype: 'set_model', model: v || 'default'}, effort: {subtype: 'apply_flag_settings', settings: {effortLevel: v || null}}, mode: {subtype: 'set_permission_mode', mode: v === 'plan' ? 'plan' : 'default'}}[name];
@@ -170,6 +174,24 @@ export default function ({settings, folder, own, resume, at, fork, option = () =
     },
     call(name, args) { if (!Object.hasOwn(asked, name)) throw new Error('Not available'); return asked[name](args); },
   };
+}
+
+// A deleted session: remove what Claude Code kept for these chats. The project folder and Claude's memory of the project stay.
+export function erase(ids) {
+  const home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), list = d => { try { return fs.readdirSync(d); } catch { return []; } };
+  const temp = path.join(process.env.CLAUDE_CODE_TMPDIR || (process.getuid ? '/tmp' : os.tmpdir()), process.getuid ? `claude-${process.getuid()}` : 'claude');
+  const edits = path.join(home, 'file-history'), kept = new Set(ids.flatMap(id => list(path.join(edits, id))));       // names made from the paths of the edited files
+  for (const id of ids.filter(x => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(x))) {
+    for (const d of ['file-history', 'session-env', 'tasks']) fs.rmSync(path.join(home, d, id), {recursive: true, force: true});
+    for (const root of [path.join(home, 'projects'), temp]) for (const d of list(root)) {
+      const mine = list(path.join(root, d)).filter(f => f === id || f === id + '.jsonl'); if (!mine.length) continue;
+      for (const f of mine) fs.rmSync(path.join(root, d, f), {recursive: true, force: true});
+      for (const e of ['memory', '']) try { fs.rmdirSync(path.join(root, d, e)); } catch {}       // only when empty
+    }
+  }
+  // Each reopening leaves a copy of those edits under an id that Claude Code never tells and that has no chat.
+  const chats = new Set(list(path.join(home, 'projects')).flatMap(d => list(path.join(home, 'projects', d))));
+  for (const id of list(edits)) { const files = list(path.join(edits, id)); if (files.length && !chats.has(id + '.jsonl') && files.every(f => kept.has(f))) fs.rmSync(path.join(edits, id), {recursive: true, force: true}); }
 }
 
 // Connectors (MCP servers) for all sessions; Claude Code keeps them itself.

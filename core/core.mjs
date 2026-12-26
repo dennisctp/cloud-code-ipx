@@ -30,7 +30,7 @@ for (const name of fs.readdirSync(path.join(ROOT, 'plugins'))) {
   const dir = path.join(ROOT, 'plugins', name), info = readJson(path.join(dir, 'plugin.json'), null);
   if (!info) continue;
   const code = await import(pathToFileURL(path.join(dir, info.start)));
-  plugins[info.name] = {options: info.options || [], places: info.places || {}, calls: code.calls || {}, start: code.default};
+  plugins[info.name] = {options: info.options || [], places: info.places || {}, calls: code.calls || {}, erase: code.erase, start: code.default};
 }
 
 // Settings made on a screen. "options" holds, per session type, the choices its plugin offers in plugin.json.
@@ -53,7 +53,7 @@ function attention(s, body) {
 function ready(s) {                     // it was working and now waits; a moment later the reason is in the log
   if (s.quiet) { s.quiet = false; return; }     // the user pressed Stop
   setTimeout(() => {
-    if (s.state !== 'waiting' || !sessions.has(s.id)) return;
+    if (!['waiting', 'background'].includes(s.state) || !sessions.has(s.id)) return;
     const last = s.log.at(-1), text = (last?.out || '').trim().split('\n');
     if (last?.choices) attention(s, 'Needs an answer: ' + text[0]); else if (settings.finished) attention(s, 'Finished. ' + text.at(-1).replace(/[*`#|]/g, ''));
   }, 300);
@@ -69,8 +69,14 @@ for (const s of readJson(SESSIONS_FILE, [])) {
   const log = ended(readJson(historyFile(s.id), []));
   sessions.set(s.id, {...s, state: 'closed', log, size: log.reduce((n, m) => n + weight(m), 0)});
 }
-const saveSessions = () => writeJson(SESSIONS_FILE, [...sessions.values()].map(({id, name, type, folder, resume, at, from, options, temporary = []}) =>
-  ({id, name, type, folder, resume, at, from, options: Object.fromEntries(Object.entries(options || {}).filter(([k]) => !temporary.includes(k)))})));
+const saveSessions = () => writeJson(SESSIONS_FILE, [...sessions.values()].map(({id, name, type, folder, resume, chats, at, from, options, temporary = []}) =>
+  ({id, name, type, folder, resume, chats, at, from, options: Object.fromEntries(Object.entries(options || {}).filter(([k]) => !temporary.includes(k)))})));
+// Every "resume" a session has had. When it is deleted its plugin erases what the program kept under them, except what a copy still uses.
+const chatsOf = s => [...new Set([...(s.chats || []), s.resume].filter(Boolean))];
+function erase(s) {
+  const used = new Set([...sessions.values()].flatMap(chatsOf)), ids = chatsOf(s).filter(id => !used.has(id));
+  try { if (ids.length) pluginOf(s.type)?.erase?.(ids); } catch (e) { console.log('erase:', e.message); }
+}
 const dirty = new Set();
 const flush = () => { for (const id of dirty) if (sessions.has(id)) writeJson(historyFile(id), sessions.get(id).log); dirty.clear(); };
 setInterval(flush, 2000);
@@ -93,9 +99,10 @@ function record(s, m) {
   dirty.add(s.id);
   send({s: s.id, ...m});
 }
+let refreshing = null;                 // the limits are being asked for
 let redrawing;                         // the widgets show states and limits: have them drawn again shortly after a change
 function redraw() { if (!config.attention || redrawing) return; redrawing = setTimeout(() => { redrawing = null; execFile(config.attention, ['--redraw'], {timeout: 10000}, () => {}); }, 2000); }
-const setState = (s, state) => { if (s.state !== state) { const was = s.state; s.state = state; redraw(); send({s: s.id, state}); if (was === 'busy' && state === 'waiting') ready(s); } };
+const setState = (s, state) => { if (s.state !== state) { const was = s.state; s.state = state; redraw(); send({s: s.id, state}); if (was === 'busy' && state !== 'closed') ready(s); } };
 
 // Choices for one session come before those in Settings. "until close" ones are forgotten when the session closes.
 function choose(s, o, temporary) {
@@ -113,6 +120,7 @@ function open(s) {
   s.run = run;
   // The plugin reports back only through this function. Messages from an ended run are ignored.
   const emit = m => {
+    if (m.resume) s.chats = [...new Set([...chatsOf(s), m.resume])];      // also from a run that is just ending
     if (s.run !== run) return;
     if (m.resume !== undefined && m.resume !== s.resume) { s.resume = m.resume; saveSessions(); }
     if (m.out) record(s, m.choices ? {out: m.out, choices: m.choices} : {out: m.out});
@@ -186,7 +194,7 @@ async function back(s, m) {
   let note = '';
   if (m.fork) {
     const log = ended(JSON.parse(JSON.stringify(s.log.slice(0, i))));
-    const n = {id: randomBytes(4).toString('hex'), name: (s.name + ' copy').slice(0, 60), type: s.type, folder: s.folder, options: {...s.options}, state: 'closed', log, size: log.reduce((x, y) => x + weight(y), 0), resume, at, from};
+    const n = {id: randomBytes(4).toString('hex'), name: (s.name + ' copy').slice(0, 60), type: s.type, folder: s.folder, options: {...s.options}, state: 'closed', log, size: log.reduce((x, y) => x + weight(y), 0), resume, chats: chatsOf(s), at, from};
     for (const id of s.temporary || []) delete n.options[id];
     if (fs.existsSync(ownFolder(s.id))) fs.cpSync(ownFolder(s.id), ownFolder(n.id), {recursive: true, verbatimSymlinks: true});
     sessions.set(n.id, n); dirty.add(n.id); saveSessions(); send({add: view(n)}); send({reset: {...view(n), log: n.log}}); return {id: n.id, text: e?.in};
@@ -205,7 +213,8 @@ async function command(m) {
   }
   if (m.settings) { change(m.settings); return {}; }
   if (m.attention) { attention({name: 'Cloud Code', id: ''}, 'This is how it looks and sounds.'); return {}; }
-  if (m.call && m.type) { const f = pluginOf(m.type)?.calls; if (!f || !Object.hasOwn(f, m.call)) throw new Error('Not available'); if (m.s && !sessions.has(m.s)) throw new Error('No such session'); const answer = await f[m.call](types.find(t => t.name === m.type).settings || {}, m.args || {}, m.s && ownFolder(m.s)); if (m.call === 'refresh') redraw(); return {answer}; }
+  if (m.call && m.type) { const f = pluginOf(m.type)?.calls; if (!f || !Object.hasOwn(f, m.call)) throw new Error('Not available'); if (m.s && !sessions.has(m.s)) throw new Error('No such session'); const ask = () => f[m.call](types.find(t => t.name === m.type).settings || {}, m.args || {}, m.s && ownFolder(m.s)); if (m.call !== 'refresh') return {answer: await ask()};
+    if (!refreshing) { refreshing = Promise.resolve().then(ask).finally(() => { refreshing = null; redraw(); }); redraw(); } return {answer: await refreshing}; }
   if (Array.isArray(m.order)) {         // ids in the wanted order; any not named keep their place at the end
     const now = [...sessions.values()], at = s => { const i = m.order.indexOf(s.id); return i < 0 ? Infinity : i; };
     now.sort((a, b) => at(a) === at(b) ? 0 : at(a) - at(b)); sessions.clear(); for (const s of now) sessions.set(s.id, s);
@@ -229,8 +238,9 @@ async function command(m) {
   else if (m.do === 'stop') { if (s.state === 'busy') s.quiet = true; s.run?.io?.stop(); }
   else if (m.do === 'close') s.run?.io?.close();
   else if (m.do === 'remove') {
-    const io = s.run?.io; s.run = null; io?.close();
+    const io = s.run?.io; s.run = null; const ended = io?.close();
     sessions.delete(s.id); dirty.delete(s.id); saveSessions(); fs.rmSync(historyFile(s.id), {force: true}); fs.rmSync(ownFolder(s.id), {force: true, recursive: true}); delete commands[s.id]; send({remove: s.id});
+    Promise.resolve(ended).then(() => erase(s));      // the program writes until it has ended
   } else throw new Error('Unknown command');
   return {};
 }
@@ -259,7 +269,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/sessions') return !allowed(req) ? reply(401, {error: 'token'}) : reply(200, [...sessions.values()].map(({id, name, state}) => ({id, name, state})));      // for the widget
   if (url.pathname === '/limits') {      // for the widget: from the first session type that knows its limits
     if (!allowed(req)) return reply(401, {error: 'token'});
-    const t = types.find(t => pluginOf(t.name)?.calls.limits); return reply(200, t ? pluginOf(t.name).calls.limits(t.settings || {}) : {at: 0, rows: []});
+    const t = types.find(t => pluginOf(t.name)?.calls.limits); return reply(200, {...(t ? pluginOf(t.name).calls.limits(t.settings || {}) : {at: 0, rows: []}), refreshing: !!refreshing});
   }
   if (url.pathname === '/files') {
     if (!allowed(req)) return reply(401, {error: 'token'});

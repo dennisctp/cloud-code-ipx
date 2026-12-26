@@ -26,8 +26,8 @@ static UIColor *Dyn(int light, int dark) {
 #define MINE Dyn(0xdcebe2, 0x24382f)
 #define ACCENT Dyn(0x17694a, 0x6cc79c)
 #define WARN Dyn(0xa35a00, 0xe5a54b)
-static UIColor *StateColor(NSString *s) { return [s isEqual:@"busy"] ? WARN : [s isEqual:@"waiting"] ? ACCENT : UIColor.tertiaryLabelColor; }
-static NSString *StateWord(NSString *s) { return [s isEqual:@"busy"] ? @"Working" : [s isEqual:@"waiting"] ? @"Ready" : @"Closed"; }
+static UIColor *StateColor(NSString *s) { return [s isEqual:@"busy"] ? WARN : [s isEqual:@"background"] ? UIColor.systemBlueColor : [s isEqual:@"waiting"] ? ACCENT : UIColor.tertiaryLabelColor; }
+static NSString *StateWord(NSString *s) { return [s isEqual:@"busy"] ? @"Working" : [s isEqual:@"background"] ? @"Background task" : [s isEqual:@"waiting"] ? @"Ready" : @"Closed"; }
 static NSString *Clean(NSString *t) {        // plain text only: drop terminal codes
     static NSRegularExpression *x; static dispatch_once_t once;
     dispatch_once(&once, ^{ x = [NSRegularExpression regularExpressionWithPattern:@"\\x1b\\][^\\x07\\x1b]*(\\x07|\\x1b\\\\)|\\x1b[\\[(][0-9;?]*[ -/]*[@-~]|[\\x00-\\x08\\x0b-\\x1f\\x7f]" options:0 error:nil]; });
@@ -885,6 +885,10 @@ static void Reason(NSException *e) { [e.description writeToFile:[HC_DATA stringB
     NSMutableDictionary *q = [NSMutableDictionary new]; for (NSURLQueryItem *i in [NSURLComponents componentsWithURL:u resolvingAgainstBaseURL:NO].queryItems) q[i.name] = i.value;
     if ([u.host isEqual:@"open"]) { NSString *sid = q[@"session"]; if (!sid) sid = Core.it.sessions.firstObject[@"id"]; for (NSDictionary *s in Core.it.sessions) if ([s[@"name"] isEqual:sid]) sid = s[@"id"]; if (sid) [self go:sid text:q[@"text"]]; return; }
     if ([u.host isEqual:@"usage"]) { UINavigationController *n = (UINavigationController *)self.window.rootViewController; [n dismissViewControllerAnimated:NO completion:nil]; return ShowPage(n.topViewController, @"usage", nil); }
+    if ([u.host isEqual:@"refresh"]) {       // the widget's round arrow: ask for the limits, and go back to the home screen. The core goes on and has the widget drawn again
+        for (NSDictionary *t in Core.it.types) if ([t[@"calls"] containsObject:@"refresh"]) { [Core.it post:@{@"type": t[@"name"], @"call": @"refresh"} done:nil]; break; }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ SEL home = NSSelectorFromString(@"suspend"); if ([UIApplication.sharedApplication respondsToSelector:home]) ((void (*)(id, SEL))objc_msgSend)(UIApplication.sharedApplication, home); }); return;
+    }
     if (![u.host isEqual:@"new"]) return; NSString *type = TypeOf(q[@"type"]) ? q[@"type"] : Core.it.types.firstObject[@"name"]; if (!type) return;
     [Core.it post:@{@"new": @{@"type": type, @"name": q[@"name"] ?: @"", @"folder": @""}} done:^(NSDictionary *j, NSString *p) { if (p) Problem(self.window.rootViewController, p); else [self go:j[@"id"] text:q[@"text"]]; }];
 }
